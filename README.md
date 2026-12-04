@@ -1,0 +1,25 @@
+# PocketKnockout
+
+Highly individualised Android app to find and evaluate financial certificates such as knockouts and warrants.
+
+## Stack
+
+- **UI:** Vite, Preact, TypeScript
+- **Native Shell:** Capacitor (Android, ~4–8 MB) for CORS-free direct market data fetching
+- **Charting:** TradingView Lightweight Charts (~45 KB) for fast, hardware-accelerated candlesticks
+
+## Charting & Features
+
+- Knockouts (KOs) and warrants on major underlyings (indices, equities, currencies)
+- Native pinch-to-zoom, kinetic panning, and press-and-hold crosshairs on a single interactive chart
+- Candlesticks and SMAs
+- Horizontal structural support and knockout (KO) barrier lines
+- Upward-sloping financing drift
+
+## Target
+
+- **Device:** Google Pixel 9a (Android 15+ / API 35+, `arm64-v8a`)
+
+## License
+
+[AGPL-3.0](LICENSE)
