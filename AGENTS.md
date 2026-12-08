@@ -17,6 +17,11 @@
 - **Performance:** Keep chart interactions fast and responsive, and fetch market data directly via Capacitor without unnecessary middle layers.
 - **Dependencies:** Keep packages minimal and AGPL-3.0 compatible.
 
+## UI Conventions
+
+- **Direction colors:** Long is always green (`#2ea043`), Short is always red (`#f85149`).
+- **Direction layout:** When displayed side-by-side, Short is on the left and Long is on the right.
+
 ## Branching & Commit Rules
 
 - **Work on `main` only.** Do not create or work on separate feature branches or PRs unless asked.

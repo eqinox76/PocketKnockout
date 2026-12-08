@@ -16,6 +16,11 @@ Highly individualised Android app to find and evaluate financial certificates su
 - Horizontal structural support and knockout (KO) barrier lines
 - Upward-sloping financing drift
 
+## UI Conventions
+
+- **Direction colors:** Long is always green (`#2ea043`), Short is always red (`#f85149`).
+- **Direction layout:** When displayed side-by-side, Short is on the left and Long is on the right.
+
 ## Target
 
 - **Device:** Google Pixel 9a (Android 15+ / API 35+, `arm64-v8a`)
