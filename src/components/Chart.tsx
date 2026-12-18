@@ -3,26 +3,48 @@ import {
   CandlestickSeries,
   ColorType,
   createChart,
-  LineSeries,
   LineStyle,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
 } from 'lightweight-charts';
-import type { Underlying } from '../types';
+import type { Candle, VolatilityBand, VolatilityWindowKey } from '../types';
+
+export const BAND_COLORS: Record<VolatilityWindowKey, string> = {
+  '1y': '#bc8cff',
+  '1q': '#d29922',
+  '1m': '#58a6ff',
+};
+
+const BAND_LINE_STYLES: Record<VolatilityWindowKey, LineStyle> = {
+  '1y': LineStyle.Dotted,
+  '1q': LineStyle.Dashed,
+  '1m': LineStyle.Dashed,
+};
 
 interface ChartProps {
-  underlying: Underlying;
+  symbol: string;
+  decimals: number;
+  candles: readonly Candle[];
+  bands: readonly VolatilityBand[];
+  visibleWindows: ReadonlySet<VolatilityWindowKey>;
 }
 
-export function Chart({ underlying }: ChartProps) {
+export function Chart({ symbol, decimals, candles, bands, visibleWindows }: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const didFitRef = useRef(false);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    const minMove = Number((10 ** -underlying.decimals).toFixed(underlying.decimals));
+    const minMove = Number((10 ** -decimals).toFixed(decimals));
     const priceFormat = {
       type: 'price' as const,
-      precision: underlying.decimals,
+      precision: decimals,
       minMove,
     };
 
@@ -44,7 +66,7 @@ export function Chart({ underlying }: ChartProps) {
       autoSize: true,
     });
 
-    const candles = chart.addSeries(CandlestickSeries, {
+    const series = chart.addSeries(CandlestickSeries, {
       upColor: '#2ea043',
       downColor: '#f85149',
       borderVisible: false,
@@ -52,54 +74,67 @@ export function Chart({ underlying }: ChartProps) {
       wickDownColor: '#f85149',
       priceFormat,
     });
-    candles.setData(underlying.candles);
 
-    const shortKOs = underlying.knockouts.filter((k) => k.direction === 'short');
-    const longKOs = underlying.knockouts.filter((k) => k.direction === 'long');
+    chartRef.current = chart;
+    seriesRef.current = series;
+    priceLinesRef.current = [];
+    didFitRef.current = false;
 
-    if (shortKOs.length > 0) {
-      const tightestShortKo = Math.min(...shortKOs.map((k) => k.koBarrier));
-      candles.createPriceLine({
-        price: tightestShortKo,
-        color: '#f85149',
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        title: 'Short KO',
-      });
+    return () => {
+      priceLinesRef.current = [];
+      seriesRef.current = null;
+      chartRef.current = null;
+      chart.remove();
+    };
+  }, [symbol, decimals]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
+    const chart = chartRef.current;
+    if (!series || !chart) return;
+
+    series.setData([...candles]);
+    if (candles.length > 0 && !didFitRef.current) {
+      chart.timeScale().fitContent();
+      didFitRef.current = true;
     }
+  }, [symbol, decimals, candles]);
 
-    if (longKOs.length > 0) {
-      const tightestLongKo = Math.max(...longKOs.map((k) => k.koBarrier));
-      candles.createPriceLine({
-        price: tightestLongKo,
-        color: '#2ea043',
-        lineWidth: 2,
-        lineStyle: LineStyle.Dashed,
-        title: 'Long KO',
-      });
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series) return;
 
-      const lastIndex = underlying.candles.length - 1;
-      const drift = chart.addSeries(LineSeries, {
-        color: '#d29922',
-        lineWidth: 1,
-        lineStyle: LineStyle.Dotted,
-        title: 'Financing Drift',
-        priceFormat,
-        priceLineVisible: false,
-        lastValueVisible: false,
-      });
-      drift.setData(
-        underlying.candles.map((c, idx) => ({
-          time: c.time,
-          value: tightestLongKo * (1 - 0.0002 * (lastIndex - idx)),
-        })),
+    for (const line of priceLinesRef.current) {
+      series.removePriceLine(line);
+    }
+    priceLinesRef.current = [];
+
+    for (const band of bands) {
+      if (!visibleWindows.has(band.key)) continue;
+
+      const color = BAND_COLORS[band.key];
+      const lineStyle = BAND_LINE_STYLES[band.key];
+
+      priceLinesRef.current.push(
+        series.createPriceLine({
+          price: band.upper,
+          color,
+          lineWidth: 1,
+          lineStyle,
+          axisLabelVisible: true,
+          title: `${band.label} +2σ`,
+        }),
+        series.createPriceLine({
+          price: band.lower,
+          color,
+          lineWidth: 1,
+          lineStyle,
+          axisLabelVisible: true,
+          title: `${band.label} -2σ`,
+        }),
       );
     }
-
-    chart.timeScale().fitContent();
-
-    return () => chart.remove();
-  }, [underlying]);
+  }, [symbol, decimals, bands, visibleWindows]);
 
   return <div ref={containerRef} class="chart-container" />;
 }

@@ -18,11 +18,33 @@ export interface KnockoutCert {
   spreadPct: number;
 }
 
-export interface Underlying {
+export interface SymbolDef {
   symbol: string;
   name: string;
   assetClass: AssetClass;
+  yahooSymbol: string;
+  exchangeTz: string;
   decimals: number;
+  seriesCode: number;
+  koDistancesPct: readonly number[];
+}
+
+export interface CachedEod {
   candles: Candle[];
-  knockouts: KnockoutCert[];
+  eodThrough: string;
+  fetchedAt: number;
+}
+
+export type VolatilityWindowKey = '1y' | '1q' | '1m';
+
+export interface VolatilityBand {
+  key: VolatilityWindowKey;
+  label: '1Y' | '1Q' | '1M';
+  horizonDays: number;
+  sampleReturns: number;
+  annualizedVol: number;
+  lower: number;
+  upper: number;
+  lowerPct: number;
+  upperPct: number;
 }

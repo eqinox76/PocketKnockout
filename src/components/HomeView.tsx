@@ -3,31 +3,32 @@ import {
   formatPrice,
   formatSignedPct,
   getSpotStats,
-  UNDERLYINGS,
-  UNDERLYING_BY_SYMBOL,
-} from '../data/mock';
-import type { Underlying } from '../types';
+  SYMBOL_BY_ID,
+  SYMBOLS,
+} from '../data/symbols';
+import type { CachedEod, SymbolDef } from '../types';
 
 interface HomeViewProps {
   historySymbols: string[];
+  eodBySymbol: Readonly<Record<string, CachedEod>>;
   onSelect: (symbol: string) => void;
 }
 
-export function HomeView({ historySymbols, onSelect }: HomeViewProps) {
+export function HomeView({ historySymbols, eodBySymbol, onSelect }: HomeViewProps) {
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
 
-  const items: Underlying[] = isSearching
-    ? UNDERLYINGS.filter(
+  const items: SymbolDef[] = isSearching
+    ? SYMBOLS.filter(
         (u) =>
           u.symbol.toLowerCase().includes(normalizedQuery) ||
           u.name.toLowerCase().includes(normalizedQuery) ||
           u.assetClass.toLowerCase().includes(normalizedQuery),
       )
     : historySymbols
-        .map((symbol) => UNDERLYING_BY_SYMBOL.get(symbol))
-        .filter((u): u is Underlying => u !== undefined);
+        .map((symbol) => SYMBOL_BY_ID.get(symbol))
+        .filter((u): u is SymbolDef => u !== undefined);
 
   return (
     <div class="view">
@@ -67,8 +68,8 @@ export function HomeView({ historySymbols, onSelect }: HomeViewProps) {
           <div class="empty-state">No matching underlyings</div>
         ) : (
           items.map((item) => {
-            const { spot, changePct } = getSpotStats(item);
-            const changeClass = changePct >= 0 ? 'pct-long' : 'pct-short';
+            const cached = eodBySymbol[item.symbol];
+            const stats = cached ? getSpotStats(cached.candles) : null;
 
             return (
               <button
@@ -84,12 +85,24 @@ export function HomeView({ historySymbols, onSelect }: HomeViewProps) {
                   </div>
                   <span class="underlying-name">{item.name}</span>
                 </div>
-                <div class="underlying-quote num">
-                  <span class="underlying-price">{formatPrice(spot, item.decimals)}</span>
-                  <span class={`underlying-change ${changeClass}`}>
-                    {formatSignedPct(changePct)}
-                  </span>
-                </div>
+                {stats ? (
+                  <div class="underlying-quote num">
+                    <span class="underlying-price">
+                      {formatPrice(stats.spot, item.decimals)}
+                    </span>
+                    <span
+                      class={`underlying-change ${
+                        stats.changePct >= 0 ? 'pct-long' : 'pct-short'
+                      }`}
+                    >
+                      {formatSignedPct(stats.changePct)}
+                    </span>
+                  </div>
+                ) : (
+                  <div class="underlying-quote underlying-quote--empty num">
+                    <span class="underlying-price">—</span>
+                  </div>
+                )}
               </button>
             );
           })
