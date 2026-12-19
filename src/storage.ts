@@ -1,7 +1,7 @@
 import type { CachedEod, Candle } from './types';
 
 const HISTORY_KEY = 'pk.history.v1';
-const EOD_KEY_PREFIX = 'pk.eod.v1.';
+const EOD_KEY_PREFIX = 'pk.eod.v2.';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function isPositiveFinite(value: unknown): value is number {

@@ -67,11 +67,11 @@ test('EOD storage persists, reloads, and validates cached candles', () => {
     assert.deepEqual(all.DAX, sample);
 
     // Reject corrupt JSON, unsorted candles, duplicate dates, and bad prices
-    store.set('pk.eod.v1.DAX', '{broken');
+    store.set('pk.eod.v2.DAX', '{broken');
     assert.equal(loadCachedEod('DAX'), null);
 
     store.set(
-      'pk.eod.v1.DAX',
+      'pk.eod.v2.DAX',
       JSON.stringify({
         candles: [
           { time: '2026-12-18', open: 10, high: 11, low: 9, close: 10 },
@@ -84,7 +84,7 @@ test('EOD storage persists, reloads, and validates cached candles', () => {
     assert.equal(loadCachedEod('DAX'), null);
 
     store.set(
-      'pk.eod.v1.DAX',
+      'pk.eod.v2.DAX',
       JSON.stringify({
         candles: [
           { time: '2026-12-18', open: 10, high: 11, low: 9, close: -1 },

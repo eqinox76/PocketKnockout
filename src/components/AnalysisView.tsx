@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { fetchOneYearEod } from '../data/eod';
+import { fetchFiveYearEod } from '../data/eod';
 import { shouldUpdateEod } from '../data/eodLogic';
 import { buildKnockouts, formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
 import { computeVolatilityBands } from '../data/volatility';
@@ -51,7 +51,7 @@ export function AnalysisView({
     setIsLoading(true);
     setError(null);
 
-    fetchOneYearEod(symbolDef)
+    fetchFiveYearEod(symbolDef)
       .then((fresh) => {
         if (cancelled) return;
         onEodLoaded(symbolDef.symbol, fresh);
@@ -191,7 +191,7 @@ export function AnalysisView({
             )}
           </>
         ) : isLoading ? (
-          <div class="chart-empty">Loading 1Y EOD…</div>
+          <div class="chart-empty">Loading 5Y EOD…</div>
         ) : (
           <div class="chart-empty chart-empty--error">
             <span>{error ?? 'No EOD data available'}</span>

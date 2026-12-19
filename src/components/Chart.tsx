@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   CandlestickSeries,
   ColorType,
@@ -7,7 +7,16 @@ import {
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type IRange,
+  type Time,
 } from 'lightweight-charts';
+import {
+  aggregateWeeklyCandles,
+  calendarSpanDays,
+  nextResolutionForSpan,
+  pickInitialResolution,
+  type CandleResolution,
+} from '../data/candles';
 import type { Candle, VolatilityBand, VolatilityWindowKey } from '../types';
 
 export const BAND_COLORS: Record<VolatilityWindowKey, string> = {
@@ -35,7 +44,14 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  const dailyRef = useRef<readonly Candle[]>([]);
+  const weeklyRef = useRef<readonly Candle[]>([]);
+  const resolutionRef = useRef<CandleResolution>('1d');
+  const isSwitchingRef = useRef(false);
   const didFitRef = useRef(false);
+  const [resolution, setResolution] = useState<CandleResolution>('1d');
+
+  const weeklyCandles = useMemo(() => aggregateWeeklyCandles(candles), [candles]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -62,6 +78,7 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
       },
       timeScale: {
         borderColor: '#21262d',
+        minBarSpacing: 0.25,
       },
       autoSize: true,
     });
@@ -75,12 +92,42 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
       priceFormat,
     });
 
+    const onVisibleTimeRangeChange = (range: IRange<Time> | null) => {
+      if (
+        !range ||
+        isSwitchingRef.current ||
+        dailyRef.current.length === 0 ||
+        typeof range.from !== 'string' ||
+        typeof range.to !== 'string'
+      ) {
+        return;
+      }
+
+      const spanDays = calendarSpanDays(range.from, range.to);
+      const next = nextResolutionForSpan(resolutionRef.current, spanDays);
+      if (next === resolutionRef.current) return;
+
+      isSwitchingRef.current = true;
+      try {
+        resolutionRef.current = next;
+        setResolution(next);
+        const nextData = next === '1w' ? weeklyRef.current : dailyRef.current;
+        series.setData([...nextData]);
+        chart.timeScale().setVisibleRange({ from: range.from, to: range.to });
+      } finally {
+        isSwitchingRef.current = false;
+      }
+    };
+
+    chart.timeScale().subscribeVisibleTimeRangeChange(onVisibleTimeRangeChange);
+
     chartRef.current = chart;
     seriesRef.current = series;
     priceLinesRef.current = [];
     didFitRef.current = false;
 
     return () => {
+      chart.timeScale().unsubscribeVisibleTimeRangeChange(onVisibleTimeRangeChange);
       priceLinesRef.current = [];
       seriesRef.current = null;
       chartRef.current = null;
@@ -93,12 +140,33 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
     const chart = chartRef.current;
     if (!series || !chart) return;
 
-    series.setData([...candles]);
-    if (candles.length > 0 && !didFitRef.current) {
-      chart.timeScale().fitContent();
-      didFitRef.current = true;
+    dailyRef.current = candles;
+    weeklyRef.current = weeklyCandles;
+
+    if (candles.length === 0) {
+      series.setData([]);
+      return;
     }
-  }, [symbol, decimals, candles]);
+
+    if (!didFitRef.current) {
+      const initial = pickInitialResolution(candles);
+      isSwitchingRef.current = true;
+      try {
+        resolutionRef.current = initial;
+        setResolution(initial);
+        const data = initial === '1w' ? weeklyCandles : candles;
+        series.setData([...data]);
+        chart.timeScale().fitContent();
+        didFitRef.current = true;
+      } finally {
+        isSwitchingRef.current = false;
+      }
+      return;
+    }
+
+    const activeData = resolutionRef.current === '1w' ? weeklyCandles : candles;
+    series.setData([...activeData]);
+  }, [symbol, decimals, candles, weeklyCandles]);
 
   useEffect(() => {
     const series = seriesRef.current;
@@ -136,5 +204,12 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
     }
   }, [symbol, decimals, bands, visibleWindows]);
 
-  return <div ref={containerRef} class="chart-container" />;
+  return (
+    <div class="chart-wrap">
+      <div ref={containerRef} class="chart-container" />
+      <span class="chart-res-badge" aria-label={`Chart resolution ${resolution.toUpperCase()}`}>
+        {resolution.toUpperCase()}
+      </span>
+    </div>
+  );
 }
