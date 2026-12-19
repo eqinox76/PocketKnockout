@@ -48,3 +48,21 @@ export interface VolatilityBand {
   lowerPct: number;
   upperPct: number;
 }
+
+export interface FanPoint {
+  time: string;
+  p05: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  p95: number;
+}
+
+export interface CachedFan {
+  asOf: string;
+  sourceCount: number;
+  horizonDays: number;
+  runs: number;
+  blockSize: number;
+  points: FanPoint[];
+}

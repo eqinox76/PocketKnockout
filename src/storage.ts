@@ -1,7 +1,8 @@
-import type { CachedEod, Candle } from './types';
+import type { CachedEod, CachedFan, Candle, FanPoint } from './types';
 
 const HISTORY_KEY = 'pk.history.v1';
 const EOD_KEY_PREFIX = 'pk.eod.v2.';
+const FAN_KEY_PREFIX = 'pk.fan.v1.';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function isPositiveFinite(value: unknown): value is number {
@@ -108,4 +109,68 @@ export function loadAllCachedEod(symbols: readonly string[]): Record<string, Cac
     }
   }
   return result;
+}
+
+function isValidFanPoint(item: unknown): item is FanPoint {
+  if (!item || typeof item !== 'object') return false;
+  const p = item as Partial<FanPoint>;
+  return (
+    typeof p.time === 'string' &&
+    ISO_DATE_RE.test(p.time) &&
+    isPositiveFinite(p.p05) &&
+    isPositiveFinite(p.p25) &&
+    isPositiveFinite(p.p50) &&
+    isPositiveFinite(p.p75) &&
+    isPositiveFinite(p.p95) &&
+    p.p05 <= p.p25 &&
+    p.p25 <= p.p50 &&
+    p.p50 <= p.p75 &&
+    p.p75 <= p.p95
+  );
+}
+
+function isValidCachedFan(data: unknown): data is CachedFan {
+  if (!data || typeof data !== 'object') return false;
+  const d = data as Partial<CachedFan>;
+  if (
+    typeof d.asOf !== 'string' ||
+    !ISO_DATE_RE.test(d.asOf) ||
+    !isPositiveFinite(d.sourceCount) ||
+    !isPositiveFinite(d.horizonDays) ||
+    !isPositiveFinite(d.runs) ||
+    !isPositiveFinite(d.blockSize) ||
+    !Array.isArray(d.points) ||
+    d.points.length < 2
+  ) {
+    return false;
+  }
+
+  let prevTime = '';
+  for (const item of d.points) {
+    if (!isValidFanPoint(item) || item.time <= prevTime) {
+      return false;
+    }
+    prevTime = item.time;
+  }
+
+  return true;
+}
+
+export function loadCachedFan(symbol: string): CachedFan | null {
+  try {
+    const raw = localStorage.getItem(`${FAN_KEY_PREFIX}${symbol}`);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return isValidCachedFan(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedFan(symbol: string, data: CachedFan): void {
+  try {
+    localStorage.setItem(`${FAN_KEY_PREFIX}${symbol}`, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
 }

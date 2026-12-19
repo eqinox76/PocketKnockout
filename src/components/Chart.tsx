@@ -3,11 +3,12 @@ import {
   CandlestickSeries,
   ColorType,
   createChart,
+  LineSeries,
   LineStyle,
   type IChartApi,
   type IPriceLine,
-  type ISeriesApi,
   type IRange,
+  type ISeriesApi,
   type Time,
 } from 'lightweight-charts';
 import {
@@ -17,7 +18,9 @@ import {
   pickInitialResolution,
   type CandleResolution,
 } from '../data/candles';
-import type { Candle, VolatilityBand, VolatilityWindowKey } from '../types';
+import { aggregateWeeklyFanPoints } from '../data/fan';
+import type { Candle, FanPoint, VolatilityBand, VolatilityWindowKey } from '../types';
+import { FanPrimitive } from './FanPrimitive';
 
 export const BAND_COLORS: Record<VolatilityWindowKey, string> = {
   '1y': '#bc8cff',
@@ -35,23 +38,40 @@ interface ChartProps {
   symbol: string;
   decimals: number;
   candles: readonly Candle[];
+  fanPoints: readonly FanPoint[];
   bands: readonly VolatilityBand[];
   visibleWindows: ReadonlySet<VolatilityWindowKey>;
 }
 
-export function Chart({ symbol, decimals, candles, bands, visibleWindows }: ChartProps) {
+function toMedianLineData(points: readonly FanPoint[]) {
+  return points.map((pt) => ({ time: pt.time, value: pt.p50 }));
+}
+
+export function Chart({
+  symbol,
+  decimals,
+  candles,
+  fanPoints,
+  bands,
+  visibleWindows,
+}: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const medianSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const fanPrimitiveRef = useRef<FanPrimitive | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const dailyRef = useRef<readonly Candle[]>([]);
   const weeklyRef = useRef<readonly Candle[]>([]);
+  const dailyFanRef = useRef<readonly FanPoint[]>([]);
+  const weeklyFanRef = useRef<readonly FanPoint[]>([]);
   const resolutionRef = useRef<CandleResolution>('1d');
   const isSwitchingRef = useRef(false);
   const didFitRef = useRef(false);
   const [resolution, setResolution] = useState<CandleResolution>('1d');
 
   const weeklyCandles = useMemo(() => aggregateWeeklyCandles(candles), [candles]);
+  const weeklyFanPoints = useMemo(() => aggregateWeeklyFanPoints(fanPoints), [fanPoints]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -92,6 +112,17 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
       priceFormat,
     });
 
+    const medianSeries = chart.addSeries(LineSeries, {
+      color: '#58a6ff',
+      lineWidth: 2,
+      priceFormat,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    const fanPrimitive = new FanPrimitive();
+    medianSeries.attachPrimitive(fanPrimitive);
+
     const onVisibleTimeRangeChange = (range: IRange<Time> | null) => {
       if (
         !range ||
@@ -111,8 +142,11 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
       try {
         resolutionRef.current = next;
         setResolution(next);
-        const nextData = next === '1w' ? weeklyRef.current : dailyRef.current;
-        series.setData([...nextData]);
+        const nextCandles = next === '1w' ? weeklyRef.current : dailyRef.current;
+        const nextFan = next === '1w' ? weeklyFanRef.current : dailyFanRef.current;
+        series.setData([...nextCandles]);
+        medianSeries.setData(toMedianLineData(nextFan));
+        fanPrimitive.setPoints(nextFan);
         chart.timeScale().setVisibleRange({ from: range.from, to: range.to });
       } finally {
         isSwitchingRef.current = false;
@@ -123,13 +157,18 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
 
     chartRef.current = chart;
     seriesRef.current = series;
+    medianSeriesRef.current = medianSeries;
+    fanPrimitiveRef.current = fanPrimitive;
     priceLinesRef.current = [];
     didFitRef.current = false;
 
     return () => {
       chart.timeScale().unsubscribeVisibleTimeRangeChange(onVisibleTimeRangeChange);
+      medianSeries.detachPrimitive(fanPrimitive);
       priceLinesRef.current = [];
       seriesRef.current = null;
+      medianSeriesRef.current = null;
+      fanPrimitiveRef.current = null;
       chartRef.current = null;
       chart.remove();
     };
@@ -137,14 +176,20 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
 
   useEffect(() => {
     const series = seriesRef.current;
+    const medianSeries = medianSeriesRef.current;
+    const fanPrimitive = fanPrimitiveRef.current;
     const chart = chartRef.current;
-    if (!series || !chart) return;
+    if (!series || !medianSeries || !fanPrimitive || !chart) return;
 
     dailyRef.current = candles;
     weeklyRef.current = weeklyCandles;
+    dailyFanRef.current = fanPoints;
+    weeklyFanRef.current = weeklyFanPoints;
 
     if (candles.length === 0) {
       series.setData([]);
+      medianSeries.setData([]);
+      fanPrimitive.setPoints([]);
       return;
     }
 
@@ -155,7 +200,10 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
         resolutionRef.current = initial;
         setResolution(initial);
         const data = initial === '1w' ? weeklyCandles : candles;
+        const activeFan = initial === '1w' ? weeklyFanPoints : fanPoints;
         series.setData([...data]);
+        medianSeries.setData(toMedianLineData(activeFan));
+        fanPrimitive.setPoints(activeFan);
         chart.timeScale().fitContent();
         didFitRef.current = true;
       } finally {
@@ -165,8 +213,11 @@ export function Chart({ symbol, decimals, candles, bands, visibleWindows }: Char
     }
 
     const activeData = resolutionRef.current === '1w' ? weeklyCandles : candles;
+    const activeFan = resolutionRef.current === '1w' ? weeklyFanPoints : fanPoints;
     series.setData([...activeData]);
-  }, [symbol, decimals, candles, weeklyCandles]);
+    medianSeries.setData(toMedianLineData(activeFan));
+    fanPrimitive.setPoints(activeFan);
+  }, [symbol, decimals, candles, weeklyCandles, fanPoints, weeklyFanPoints]);
 
   useEffect(() => {
     const series = seriesRef.current;

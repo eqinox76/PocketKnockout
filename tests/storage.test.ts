@@ -4,11 +4,13 @@ import { buildKnockouts, getSpotStats, SYMBOL_BY_ID, SYMBOLS } from '../src/data
 import {
   loadAllCachedEod,
   loadCachedEod,
+  loadCachedFan,
   loadHistory,
   recordHistory,
   saveCachedEod,
+  saveCachedFan,
 } from '../src/storage.ts';
-import type { CachedEod } from '../src/types.ts';
+import type { CachedEod, CachedFan } from '../src/types.ts';
 
 function withMockLocalStorage(run: (store: Map<string, string>) => void): void {
   const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -132,4 +134,36 @@ test('symbol catalog builds valid Yahoo mappings, spot stats, and KO barriers', 
     else assert.ok(ko.koBarrier < stats.spot);
     assert.ok(ko.leverage > 1);
   }
+});
+
+test('fan storage persists, reloads, and rejects invalid percentile ordering', () => {
+  withMockLocalStorage((store) => {
+    const sample: CachedFan = {
+      asOf: '2026-12-18',
+      sourceCount: 250,
+      horizonDays: 126,
+      runs: 100,
+      blockSize: 5,
+      points: [
+        { time: '2026-12-18', p05: 100, p25: 100, p50: 100, p75: 100, p95: 100 },
+        { time: '2026-12-21', p05: 95, p25: 98, p50: 100.5, p75: 103, p95: 106 },
+      ],
+    };
+
+    saveCachedFan('DAX', sample);
+    assert.deepEqual(loadCachedFan('DAX'), sample);
+    assert.equal(loadCachedFan('SPX'), null);
+
+    store.set(
+      'pk.fan.v1.DAX',
+      JSON.stringify({
+        ...sample,
+        points: [
+          sample.points[0],
+          { time: '2026-12-21', p05: 105, p25: 98, p50: 100, p75: 103, p95: 106 },
+        ],
+      }),
+    );
+    assert.equal(loadCachedFan('DAX'), null);
+  });
 });

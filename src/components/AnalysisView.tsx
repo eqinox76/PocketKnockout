@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fetchFiveYearEod } from '../data/eod';
 import { shouldUpdateEod } from '../data/eodLogic';
+import { computeBlockBootstrapFan, isFanFresh } from '../data/fan';
 import { buildKnockouts, formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
 import { computeVolatilityBands } from '../data/volatility';
-import type { CachedEod, KnockoutCert, SymbolDef, VolatilityWindowKey } from '../types';
+import { loadCachedFan, saveCachedFan } from '../storage';
+import type { CachedEod, CachedFan, KnockoutCert, SymbolDef, VolatilityWindowKey } from '../types';
 import { BAND_COLORS, Chart } from './Chart';
 
 interface AnalysisViewProps {
@@ -71,6 +73,25 @@ export function AnalysisView({
   const candles = cachedEod?.candles ?? [];
   const stats = useMemo(() => getSpotStats(candles), [candles]);
   const bands = useMemo(() => computeVolatilityBands(candles), [candles]);
+  const fanResult = useMemo<{ fan: CachedFan | null; computed: boolean }>(() => {
+    if (candles.length === 0) return { fan: null, computed: false };
+    const stored = loadCachedFan(symbolDef.symbol);
+    if (isFanFresh(stored, candles)) {
+      return { fan: stored, computed: false };
+    }
+    return {
+      fan: computeBlockBootstrapFan(symbolDef.symbol, candles),
+      computed: true,
+    };
+  }, [symbolDef.symbol, candles]);
+  const fan = fanResult.fan;
+
+  useEffect(() => {
+    if (fanResult.computed && fanResult.fan) {
+      saveCachedFan(symbolDef.symbol, fanResult.fan);
+    }
+  }, [symbolDef.symbol, fanResult]);
+
   const knockouts = useMemo(
     () => (stats ? buildKnockouts(symbolDef, stats.spot) : []),
     [symbolDef, stats],
@@ -170,15 +191,15 @@ export function AnalysisView({
               symbol={symbolDef.symbol}
               decimals={symbolDef.decimals}
               candles={candles}
+              fanPoints={fan?.points ?? []}
               bands={bands}
               visibleWindows={visibleWindows}
             />
-            {isLoading && (
+            {isLoading ? (
               <div class="chart-status">
                 <span class="chart-badge">Updating…</span>
               </div>
-            )}
-            {!isLoading && error && (
+            ) : error ? (
               <div class="chart-status">
                 <button
                   type="button"
@@ -188,7 +209,11 @@ export function AnalysisView({
                   Update failed · Retry
                 </button>
               </div>
-            )}
+            ) : fan ? (
+              <div class="chart-status">
+                <span class="chart-badge">6M fan · {fan.runs} runs</span>
+              </div>
+            ) : null}
           </>
         ) : isLoading ? (
           <div class="chart-empty">Loading 5Y EOD…</div>
