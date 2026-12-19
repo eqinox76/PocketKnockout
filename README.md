@@ -15,6 +15,7 @@ Highly individualised Android app to find and evaluate financial certificates su
 - Candlesticks and SMAs
 - Horizontal structural support and knockout (KO) barrier lines
 - Upward-sloping financing drift
+- Estimated `1Y` / `1Q` / `1M` ±2σ volatility bands with a `2% p.a.` upward drift for inflation (`spot * exp(drift ± 2σ√N)` where `drift = ln(1.02) * (N / 252)`)
 
 ## UI Conventions
 

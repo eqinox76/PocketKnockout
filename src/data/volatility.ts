@@ -2,6 +2,7 @@ import type { Candle, VolatilityBand, VolatilityWindowKey } from '../types';
 
 const SIGMA_MULTIPLIER = 2;
 const TRADING_DAYS_PER_YEAR = 252;
+const INFLATION_DRIFT_PA = 0.02;
 
 interface VolatilityWindowSpec {
   key: VolatilityWindowKey;
@@ -51,6 +52,7 @@ export function computeVolatilityBands(candles: readonly Candle[]): VolatilityBa
 
   const bands: VolatilityBand[] = [];
   const sqrtYear = Math.sqrt(TRADING_DAYS_PER_YEAR);
+  const annualLogDrift = Math.log(1 + INFLATION_DRIFT_PA);
 
   for (const spec of VOLATILITY_WINDOWS) {
     const windowReturns = logReturns.slice(-spec.horizonDays);
@@ -59,6 +61,9 @@ export function computeVolatilityBands(candles: readonly Candle[]): VolatilityBa
     const dailyVol = sampleStdDev(windowReturns);
     const annualizedVol = dailyVol * sqrtYear;
     const horizonMove = SIGMA_MULTIPLIER * dailyVol * Math.sqrt(spec.horizonDays);
+    const horizonDrift = annualLogDrift * (spec.horizonDays / TRADING_DAYS_PER_YEAR);
+    const lowerLog = horizonDrift - horizonMove;
+    const upperLog = horizonDrift + horizonMove;
 
     bands.push({
       key: spec.key,
@@ -66,10 +71,10 @@ export function computeVolatilityBands(candles: readonly Candle[]): VolatilityBa
       horizonDays: spec.horizonDays,
       sampleReturns: windowReturns.length,
       annualizedVol,
-      lower: spot * Math.exp(-horizonMove),
-      upper: spot * Math.exp(horizonMove),
-      lowerPct: (Math.exp(-horizonMove) - 1) * 100,
-      upperPct: (Math.exp(horizonMove) - 1) * 100,
+      lower: spot * Math.exp(lowerLog),
+      upper: spot * Math.exp(upperLog),
+      lowerPct: (Math.exp(lowerLog) - 1) * 100,
+      upperPct: (Math.exp(upperLog) - 1) * 100,
     });
   }
 

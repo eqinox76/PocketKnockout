@@ -43,17 +43,18 @@ test('computeVolatilityBands calculates exact ±2σ log-normal bands for 1Y, 1Q,
 
   const byKey = new Map(bands.map((b) => [b.key, b]));
 
-  // For 1Y (252 even alternating returns): mean = 0, s = sqrt(252 / 251) * r
+  // For 1Y (252 even alternating returns): mean = 0, s = sqrt(252 / 251) * r, drift = ln(1.02)
   const b1y = byKey.get('1y')!;
   const daily1y = Math.sqrt((252 * r * r) / 251);
   const move1y = 2 * daily1y * Math.sqrt(252);
+  const drift1y = Math.log(1.02);
   assert.equal(b1y.horizonDays, 252);
   assert.equal(b1y.sampleReturns, 252);
   assert.ok(Math.abs(b1y.annualizedVol - daily1y * Math.sqrt(252)) < 1e-12);
-  assert.ok(Math.abs(b1y.upper - spot * Math.exp(move1y)) < 1e-10);
-  assert.ok(Math.abs(b1y.lower - spot * Math.exp(-move1y)) < 1e-10);
-  assert.ok(Math.abs(b1y.upperPct - (Math.exp(move1y) - 1) * 100) < 1e-10);
-  assert.ok(Math.abs(b1y.lowerPct - (Math.exp(-move1y) - 1) * 100) < 1e-10);
+  assert.ok(Math.abs(b1y.upper - spot * Math.exp(drift1y + move1y)) < 1e-10);
+  assert.ok(Math.abs(b1y.lower - spot * Math.exp(drift1y - move1y)) < 1e-10);
+  assert.ok(Math.abs(b1y.upperPct - (Math.exp(drift1y + move1y) - 1) * 100) < 1e-10);
+  assert.ok(Math.abs(b1y.lowerPct - (Math.exp(drift1y - move1y) - 1) * 100) < 1e-10);
 
   // Verify 1Q (63 returns) and 1M (21 returns) have positive bands and ordered widths
   const b1q = byKey.get('1q')!;
@@ -107,11 +108,12 @@ test('computeVolatilityBands handles flat series and short candle arrays', () =>
   const flatBands = computeVolatilityBands(flat);
   assert.equal(flatBands.length, 3);
   for (const b of flatBands) {
+    const expectedFactor = 1.02 ** (b.horizonDays / 252);
     assert.equal(b.annualizedVol, 0);
-    assert.equal(b.lower, 100);
-    assert.equal(b.upper, 100);
-    assert.equal(b.lowerPct, 0);
-    assert.equal(b.upperPct, 0);
+    assert.ok(Math.abs(b.lower - 100 * expectedFactor) < 1e-10);
+    assert.ok(Math.abs(b.upper - 100 * expectedFactor) < 1e-10);
+    assert.ok(Math.abs(b.lowerPct - (expectedFactor - 1) * 100) < 1e-10);
+    assert.ok(Math.abs(b.upperPct - (expectedFactor - 1) * 100) < 1e-10);
   }
 
   assert.deepEqual(computeVolatilityBands(flat.slice(0, 2)), []);
