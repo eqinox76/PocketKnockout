@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   aggregateWeeklyCandles,
+  buildTimeline,
   calendarSpanDays,
+  logicalSpanDays,
+  mapLogicalRange,
   nextResolutionForSpan,
   pickInitialResolution,
 } from '../src/data/candles.ts';
@@ -31,6 +34,10 @@ test('resolution helpers pick weekly for 5Y and switch with hysteresis on zoom',
   assert.equal(calendarSpanDays('2026-01-01', '2026-12-31'), 364);
   assert.equal(calendarSpanDays('2026-12-31', '2026-01-01'), 0);
 
+  assert.equal(logicalSpanDays({ from: 100, to: 200 }, '1d'), 140);
+  assert.equal(logicalSpanDays({ from: 10, to: 50 }, '1w'), 280);
+  assert.equal(logicalSpanDays({ from: 50, to: 10 }, '1w'), 0);
+
   assert.equal(
     pickInitialResolution([
       { time: '2021-12-18', open: 1, high: 1, low: 1, close: 1 },
@@ -52,4 +59,61 @@ test('resolution helpers pick weekly for 5Y and switch with hysteresis on zoom',
 
   assert.equal(nextResolutionForSpan('1d', 261), '1w');
   assert.equal(nextResolutionForSpan('1w', 179), '1d');
+});
+
+test('buildTimeline merges candles and fan points without duplicating anchor date', () => {
+  const timeline = buildTimeline(
+    [{ time: '2026-12-16' }, { time: '2026-12-17' }, { time: '2026-12-18' }],
+    [{ time: '2026-12-18' }, { time: '2026-12-21' }, { time: '2026-12-22' }],
+  );
+  assert.deepEqual(timeline, [
+    '2026-12-16',
+    '2026-12-17',
+    '2026-12-18',
+    '2026-12-21',
+    '2026-12-22',
+  ]);
+  assert.deepEqual(buildTimeline([{ time: '2026-12-18' }], []), ['2026-12-18']);
+});
+
+test('mapLogicalRange preserves time span and empty margins across 1d and 1w', () => {
+  const dailyTimes: string[] = [];
+  const weeklyTimes: string[] = [];
+  const start = Date.UTC(2026, 0, 5); // Monday
+  for (let w = 0; w < 20; w += 1) {
+    const mon = new Date(start + w * 7 * 86_400_000).toISOString().slice(0, 10);
+    weeklyTimes.push(mon);
+    for (let d = 0; d < 5; d += 1) {
+      dailyTimes.push(new Date(start + (w * 7 + d) * 86_400_000).toISOString().slice(0, 10));
+    }
+  }
+
+  // Interior range: week 4 Monday (index 20) to week 14 Monday (index 70)
+  const toWeekly = mapLogicalRange(
+    { from: 20, to: 70 },
+    dailyTimes,
+    '1d',
+    weeklyTimes,
+    '1w',
+  );
+  assert.ok(Math.abs(toWeekly.from - 4) < 1e-9);
+  assert.ok(Math.abs(toWeekly.to - 14) < 1e-9);
+
+  // Round-trip back to daily
+  const backToDaily = mapLogicalRange(toWeekly, weeklyTimes, '1w', dailyTimes, '1d');
+  assert.ok(Math.abs(backToDaily.from - 20) < 1e-9);
+  assert.ok(Math.abs(backToDaily.to - 70) < 1e-9);
+
+  // Out-of-bounds margins: 5 daily bars (= 7 days = 1 week) before start, 10 daily bars (= 14 days = 2 weeks) after end
+  const lastDaily = dailyTimes.length - 1;
+  const lastWeekly = weeklyTimes.length - 1;
+  const withMargins = mapLogicalRange(
+    { from: -5, to: lastDaily + 10 },
+    dailyTimes,
+    '1d',
+    weeklyTimes,
+    '1w',
+  );
+  assert.ok(Math.abs(withMargins.from - -1) < 1e-9);
+  assert.ok(withMargins.to > lastWeekly + 1);
 });

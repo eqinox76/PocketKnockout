@@ -2,9 +2,18 @@ import type { Candle } from '../types';
 
 export type CandleResolution = '1d' | '1w';
 
+export interface LogicalTimeRange {
+  from: number;
+  to: number;
+}
+
 const MS_PER_DAY = 86_400_000;
 const SWITCH_TO_WEEKLY_DAYS = 260;
 const SWITCH_TO_DAILY_DAYS = 180;
+const DAYS_PER_BAR: Record<CandleResolution, number> = {
+  '1d': 7 / 5,
+  '1w': 7,
+};
 
 function parseIsoDateUtcMs(isoDate: string): number {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -22,6 +31,91 @@ function getIsoWeekKey(isoDate: string): string {
 
 export function calendarSpanDays(fromIso: string, toIso: string): number {
   return Math.max(0, (parseIsoDateUtcMs(toIso) - parseIsoDateUtcMs(fromIso)) / MS_PER_DAY);
+}
+
+export function logicalSpanDays(range: LogicalTimeRange, resolution: CandleResolution): number {
+  return Math.max(0, (range.to - range.from) * DAYS_PER_BAR[resolution]);
+}
+
+export function buildTimeline(
+  candles: readonly { time: string }[],
+  fanPoints: readonly { time: string }[],
+): string[] {
+  const times: string[] = [];
+  let i = 0;
+  let j = 0;
+
+  while (i < candles.length || j < fanPoints.length) {
+    let next: string;
+    if (j >= fanPoints.length || (i < candles.length && candles[i].time <= fanPoints[j].time)) {
+      next = candles[i].time;
+      i += 1;
+    } else {
+      next = fanPoints[j].time;
+      j += 1;
+    }
+    if (times.length === 0 || times[times.length - 1] !== next) {
+      times.push(next);
+    }
+  }
+
+  return times;
+}
+
+function indexToUtcMs(index: number, times: readonly string[], stepDays: number): number {
+  const lastIdx = times.length - 1;
+  if (lastIdx < 0) return 0;
+  if (index <= 0) {
+    return parseIsoDateUtcMs(times[0]) + index * stepDays * MS_PER_DAY;
+  }
+  if (index >= lastIdx) {
+    return parseIsoDateUtcMs(times[lastIdx]) + (index - lastIdx) * stepDays * MS_PER_DAY;
+  }
+  const lo = Math.floor(index);
+  const loMs = parseIsoDateUtcMs(times[lo]);
+  const hiMs = parseIsoDateUtcMs(times[lo + 1]);
+  return loMs + (index - lo) * (hiMs - loMs);
+}
+
+function utcMsToIndex(ms: number, times: readonly string[], stepDays: number): number {
+  const lastIdx = times.length - 1;
+  if (lastIdx < 0) return 0;
+  const firstMs = parseIsoDateUtcMs(times[0]);
+  if (ms <= firstMs) {
+    return (ms - firstMs) / (stepDays * MS_PER_DAY);
+  }
+  const lastMs = parseIsoDateUtcMs(times[lastIdx]);
+  if (ms >= lastMs) {
+    return lastIdx + (ms - lastMs) / (stepDays * MS_PER_DAY);
+  }
+
+  let lo = 0;
+  let hi = lastIdx;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (parseIsoDateUtcMs(times[mid]) <= ms) lo = mid;
+    else hi = mid;
+  }
+
+  const loMs = parseIsoDateUtcMs(times[lo]);
+  const hiMs = parseIsoDateUtcMs(times[hi]);
+  if (hiMs === loMs) return lo;
+  return lo + (ms - loMs) / (hiMs - loMs);
+}
+
+export function mapLogicalRange(
+  range: LogicalTimeRange,
+  fromTimes: readonly string[],
+  fromResolution: CandleResolution,
+  toTimes: readonly string[],
+  toResolution: CandleResolution,
+): LogicalTimeRange {
+  const fromStep = DAYS_PER_BAR[fromResolution];
+  const toStep = DAYS_PER_BAR[toResolution];
+  return {
+    from: utcMsToIndex(indexToUtcMs(range.from, fromTimes, fromStep), toTimes, toStep),
+    to: utcMsToIndex(indexToUtcMs(range.to, fromTimes, fromStep), toTimes, toStep),
+  };
 }
 
 export function pickInitialResolution(candles: readonly Candle[]): CandleResolution {

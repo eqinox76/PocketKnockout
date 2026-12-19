@@ -7,13 +7,14 @@ import {
   LineStyle,
   type IChartApi,
   type IPriceLine,
-  type IRange,
   type ISeriesApi,
-  type Time,
+  type LogicalRange,
 } from 'lightweight-charts';
 import {
   aggregateWeeklyCandles,
-  calendarSpanDays,
+  buildTimeline,
+  logicalSpanDays,
+  mapLogicalRange,
   nextResolutionForSpan,
   pickInitialResolution,
   type CandleResolution,
@@ -65,6 +66,8 @@ export function Chart({
   const weeklyRef = useRef<readonly Candle[]>([]);
   const dailyFanRef = useRef<readonly FanPoint[]>([]);
   const weeklyFanRef = useRef<readonly FanPoint[]>([]);
+  const dailyTimelineRef = useRef<readonly string[]>([]);
+  const weeklyTimelineRef = useRef<readonly string[]>([]);
   const resolutionRef = useRef<CandleResolution>('1d');
   const isSwitchingRef = useRef(false);
   const didFitRef = useRef(false);
@@ -72,6 +75,11 @@ export function Chart({
 
   const weeklyCandles = useMemo(() => aggregateWeeklyCandles(candles), [candles]);
   const weeklyFanPoints = useMemo(() => aggregateWeeklyFanPoints(fanPoints), [fanPoints]);
+  const dailyTimeline = useMemo(() => buildTimeline(candles, fanPoints), [candles, fanPoints]);
+  const weeklyTimeline = useMemo(
+    () => buildTimeline(weeklyCandles, weeklyFanPoints),
+    [weeklyCandles, weeklyFanPoints],
+  );
 
   useEffect(() => {
     const container = containerRef.current;
@@ -123,37 +131,59 @@ export function Chart({
     const fanPrimitive = new FanPrimitive();
     medianSeries.attachPrimitive(fanPrimitive);
 
-    const onVisibleTimeRangeChange = (range: IRange<Time> | null) => {
-      if (
-        !range ||
-        isSwitchingRef.current ||
-        dailyRef.current.length === 0 ||
-        typeof range.from !== 'string' ||
-        typeof range.to !== 'string'
-      ) {
+    let disposed = false;
+    let unlockRafId = 0;
+
+    const onVisibleLogicalRangeChange = (range: LogicalRange | null) => {
+      if (!range || isSwitchingRef.current || dailyRef.current.length === 0) {
         return;
       }
 
-      const spanDays = calendarSpanDays(range.from, range.to);
+      const spanDays = logicalSpanDays(range, resolutionRef.current);
       const next = nextResolutionForSpan(resolutionRef.current, spanDays);
       if (next === resolutionRef.current) return;
 
       isSwitchingRef.current = true;
-      try {
-        resolutionRef.current = next;
-        setResolution(next);
-        const nextCandles = next === '1w' ? weeklyRef.current : dailyRef.current;
-        const nextFan = next === '1w' ? weeklyFanRef.current : dailyFanRef.current;
+      queueMicrotask(() => {
+        if (disposed) return;
+
+        const currentRange = chart.timeScale().getVisibleLogicalRange();
+        if (!currentRange || dailyRef.current.length === 0) {
+          isSwitchingRef.current = false;
+          return;
+        }
+
+        const prevRes = resolutionRef.current;
+        const targetRes = nextResolutionForSpan(prevRes, logicalSpanDays(currentRange, prevRes));
+        if (targetRes === prevRes) {
+          isSwitchingRef.current = false;
+          return;
+        }
+
+        const fromTimes = prevRes === '1w' ? weeklyTimelineRef.current : dailyTimelineRef.current;
+        const toTimes = targetRes === '1w' ? weeklyTimelineRef.current : dailyTimelineRef.current;
+        const mappedRange = mapLogicalRange(currentRange, fromTimes, prevRes, toTimes, targetRes);
+
+        resolutionRef.current = targetRes;
+        setResolution(targetRes);
+        const nextCandles = targetRes === '1w' ? weeklyRef.current : dailyRef.current;
+        const nextFan = targetRes === '1w' ? weeklyFanRef.current : dailyFanRef.current;
         series.setData([...nextCandles]);
         medianSeries.setData(toMedianLineData(nextFan));
         fanPrimitive.setPoints(nextFan);
-        chart.timeScale().setVisibleRange({ from: range.from, to: range.to });
-      } finally {
-        isSwitchingRef.current = false;
-      }
+        chart.timeScale().setVisibleLogicalRange(mappedRange);
+
+        // Keep switching locked until the queued ApplyRange executes in the next animation frame.
+        unlockRafId = window.requestAnimationFrame(() => {
+          unlockRafId = 0;
+          if (!disposed) {
+            isSwitchingRef.current = false;
+          }
+        });
+      });
     };
 
-    chart.timeScale().subscribeVisibleTimeRangeChange(onVisibleTimeRangeChange);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
 
     chartRef.current = chart;
     seriesRef.current = series;
@@ -161,9 +191,15 @@ export function Chart({
     fanPrimitiveRef.current = fanPrimitive;
     priceLinesRef.current = [];
     didFitRef.current = false;
+    isSwitchingRef.current = false;
 
     return () => {
-      chart.timeScale().unsubscribeVisibleTimeRangeChange(onVisibleTimeRangeChange);
+      disposed = true;
+      if (unlockRafId !== 0) {
+        window.cancelAnimationFrame(unlockRafId);
+      }
+      isSwitchingRef.current = false;
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
       medianSeries.detachPrimitive(fanPrimitive);
       priceLinesRef.current = [];
       seriesRef.current = null;
@@ -185,6 +221,8 @@ export function Chart({
     weeklyRef.current = weeklyCandles;
     dailyFanRef.current = fanPoints;
     weeklyFanRef.current = weeklyFanPoints;
+    dailyTimelineRef.current = dailyTimeline;
+    weeklyTimelineRef.current = weeklyTimeline;
 
     if (candles.length === 0) {
       series.setData([]);
@@ -217,7 +255,16 @@ export function Chart({
     series.setData([...activeData]);
     medianSeries.setData(toMedianLineData(activeFan));
     fanPrimitive.setPoints(activeFan);
-  }, [symbol, decimals, candles, weeklyCandles, fanPoints, weeklyFanPoints]);
+  }, [
+    symbol,
+    decimals,
+    candles,
+    weeklyCandles,
+    fanPoints,
+    weeklyFanPoints,
+    dailyTimeline,
+    weeklyTimeline,
+  ]);
 
   useEffect(() => {
     const series = seriesRef.current;
