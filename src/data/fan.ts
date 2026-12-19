@@ -1,7 +1,7 @@
 import type { CachedFan, Candle, FanPoint } from '../types';
 
 export const FAN_HORIZON_DAYS = 126; // ~6 months of trading days (252 / 2)
-export const FAN_RUNS = 100;
+export const FAN_RUNS = 1000;
 export const FAN_BLOCK_SIZE = 5; // 1 trading week per block
 
 const MS_PER_DAY = 86_400_000;

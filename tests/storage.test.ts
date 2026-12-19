@@ -142,7 +142,7 @@ test('fan storage persists, reloads, and rejects invalid percentile ordering', (
       asOf: '2026-12-18',
       sourceCount: 250,
       horizonDays: 126,
-      runs: 100,
+      runs: 1000,
       blockSize: 5,
       points: [
         { time: '2026-12-18', p05: 100, p25: 100, p50: 100, p75: 100, p95: 100 },
