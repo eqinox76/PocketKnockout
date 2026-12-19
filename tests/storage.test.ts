@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildKnockouts, getSpotStats, SYMBOL_BY_ID, SYMBOLS } from '../src/data/symbols.ts';
+import { getSpotStats, SYMBOL_BY_ID, SYMBOLS } from '../src/data/symbols.ts';
 import {
   loadAllCachedEod,
   loadCachedEod,
   loadCachedFan,
+  loadCachedKnockouts,
   loadHistory,
   recordHistory,
   saveCachedEod,
   saveCachedFan,
+  saveCachedKnockouts,
 } from '../src/storage.ts';
-import type { CachedEod, CachedFan } from '../src/types.ts';
+import type { CachedEod, CachedFan, CachedKnockouts } from '../src/types.ts';
 
 function withMockLocalStorage(run: (store: Map<string, string>) => void): void {
   const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -115,10 +117,17 @@ test('history storage loads fallback, filters invalid symbols, and moves recent 
   });
 });
 
-test('symbol catalog builds valid Yahoo mappings, spot stats, and KO barriers', () => {
+test('symbol catalog provides valid Yahoo and issuer mappings plus spot stats', () => {
   assert.equal(SYMBOLS.length, 6);
   const dax = SYMBOL_BY_ID.get('DAX')!;
   assert.equal(dax.yahooSymbol, '^GDAXI');
+
+  for (const sym of SYMBOLS) {
+    assert.ok(sym.issuers.hsbc.length > 0);
+    assert.ok(sym.issuers.sg > 0);
+    assert.ok(sym.issuers.ubs > 0);
+    assert.ok(sym.issuers.vontobel > 0);
+  }
 
   const stats = getSpotStats([
     { time: '2026-12-17', open: 20000, high: 20100, low: 19900, close: 20000 },
@@ -126,14 +135,6 @@ test('symbol catalog builds valid Yahoo mappings, spot stats, and KO barriers', 
   ]);
   assert.deepEqual(stats, { spot: 20200, changePct: 1, asOf: '2026-12-18' });
   assert.equal(getSpotStats([]), null);
-
-  const kos = buildKnockouts(dax, stats.spot);
-  assert.equal(kos.length, 8);
-  for (const ko of kos) {
-    if (ko.direction === 'short') assert.ok(ko.koBarrier > stats.spot);
-    else assert.ok(ko.koBarrier < stats.spot);
-    assert.ok(ko.leverage > 1);
-  }
 });
 
 test('fan storage persists, reloads, and rejects invalid percentile ordering', () => {
@@ -165,5 +166,61 @@ test('fan storage persists, reloads, and rejects invalid percentile ordering', (
       }),
     );
     assert.equal(loadCachedFan('DAX'), null);
+  });
+});
+
+test('knockout storage persists, reloads, and rejects invalid certificates', () => {
+  withMockLocalStorage((store) => {
+    const sample: CachedKnockouts = {
+      asOf: '2026-12-18',
+      fetchedAt: 1_766_130_000_000,
+      certs: [
+        {
+          isin: 'DE000VJ70064',
+          issuer: 'VON',
+          bandKey: '1m',
+          direction: 'long',
+          leverage: 7.31,
+          koBarrier: 22001.7286,
+          bid: 34.73,
+          ask: 34.74,
+          spreadPct: 0.028785,
+        },
+      ],
+    };
+
+    saveCachedKnockouts('DAX', sample);
+    assert.deepEqual(loadCachedKnockouts('DAX'), sample);
+    assert.equal(loadCachedKnockouts('SPX'), null);
+
+    // Reject ask < bid
+    store.set(
+      'pk.ko.v1.DAX',
+      JSON.stringify({
+        ...sample,
+        certs: [{ ...sample.certs[0], bid: 35.0, ask: 34.0 }],
+      }),
+    );
+    assert.equal(loadCachedKnockouts('DAX'), null);
+
+    // Reject unknown issuer
+    store.set(
+      'pk.ko.v1.DAX',
+      JSON.stringify({
+        ...sample,
+        certs: [{ ...sample.certs[0], issuer: 'OTHER' }],
+      }),
+    );
+    assert.equal(loadCachedKnockouts('DAX'), null);
+
+    // Reject bad ISIN
+    store.set(
+      'pk.ko.v1.DAX',
+      JSON.stringify({
+        ...sample,
+        certs: [{ ...sample.certs[0], isin: 'BAD' }],
+      }),
+    );
+    assert.equal(loadCachedKnockouts('DAX'), null);
   });
 });

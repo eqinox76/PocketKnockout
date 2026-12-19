@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  computeSpreadPct,
+  getBandTargetRanges,
+  isKnockoutsFresh,
+  KO_CACHE_TTL_MS,
+  parseGermanNumber,
+  parseHsbcUidlResponse,
+  parseSgSearchResponse,
+  parseUbsListResponse,
+  parseVontobelSearchResponse,
+  selectBestKnockouts,
+  type RawKnockoutCandidate,
+} from '../src/data/knockoutLogic.ts';
+import type { CachedKnockouts, VolatilityBand } from '../src/types.ts';
+
+const SAMPLE_BANDS: readonly VolatilityBand[] = [
+  {
+    key: '1m',
+    label: '1M',
+    horizonDays: 21,
+    sampleReturns: 21,
+    annualizedVol: 0.16,
+    lower: 22000,
+    upper: 26000,
+    lowerPct: -8.3,
+    upperPct: 8.3,
+  },
+];
+
+test('getBandTargetRanges builds 1% buffer outside lower and upper band boundaries', () => {
+  const ranges = getBandTargetRanges(SAMPLE_BANDS);
+  assert.equal(ranges.length, 2);
+
+  const shortTarget = ranges.find((r) => r.direction === 'short')!;
+  assert.equal(shortTarget.bandKey, '1m');
+  assert.equal(shortTarget.boundary, 26000);
+  assert.equal(shortTarget.minBarrier, 26000);
+  assert.equal(shortTarget.maxBarrier, 26260);
+
+  const longTarget = ranges.find((r) => r.direction === 'long')!;
+  assert.equal(longTarget.bandKey, '1m');
+  assert.equal(longTarget.boundary, 22000);
+  assert.equal(longTarget.minBarrier, 21780);
+  assert.equal(longTarget.maxBarrier, 22000);
+});
+
+test('selectBestKnockouts picks lowest spread within 1% safe buffer and breaks ties by distance then ISIN', () => {
+  const candidates: RawKnockoutCandidate[] = [
+    // Long candidates: valid range is [21780, 22000]
+    // Inside band (unsafe) -> rejected
+    { isin: 'DE0000000001', issuer: 'SG', direction: 'long', koBarrier: 22001, leverage: 12, bid: 1.0, ask: 1.001 },
+    // Beyond 1% buffer -> rejected
+    { isin: 'DE0000000002', issuer: 'SG', direction: 'long', koBarrier: 21779, leverage: 9, bid: 1.0, ask: 1.001 },
+    // Closest safe barrier but wider spread
+    { isin: 'DE0000000003', issuer: 'HSBC', direction: 'long', koBarrier: 21995, leverage: 11, bid: 20.0, ask: 20.05 },
+    // Further within 1% buffer but tighter spread -> MUST win
+    { isin: 'DE0000000004', issuer: 'VON', direction: 'long', koBarrier: 21850, leverage: 10.2, bid: 21.49, ask: 21.5 },
+    // Invalid quote (ask < bid) -> rejected
+    { isin: 'DE0000000005', issuer: 'UBS', direction: 'long', koBarrier: 21900, leverage: 10.5, bid: 10.0, ask: 9.9 },
+
+    // Short candidates: valid range is [26000, 26260]
+    // Tie on spreadPct (0.1%), closer barrier wins
+    { isin: 'DE0000000010', issuer: 'SG', direction: 'short', koBarrier: 26200, leverage: 10, bid: 9.99, ask: 10.0 },
+    { isin: 'DE0000000011', issuer: 'HSBC', direction: 'short', koBarrier: 26050, leverage: 11, bid: 9.99, ask: 10.0 },
+    // Same spread and same distance, lexicographically smaller ISIN wins
+    { isin: 'DE0000000009', issuer: 'VON', direction: 'short', koBarrier: 26050, leverage: 11, bid: 9.99, ask: 10.0 },
+    // Zero bid -> rejected
+    { isin: 'DE0000000012', issuer: 'UBS', direction: 'short', koBarrier: 26010, leverage: 11.5, bid: 0, ask: 10.0 },
+  ];
+
+  const selected = selectBestKnockouts(candidates, SAMPLE_BANDS);
+  assert.equal(selected.length, 2);
+
+  const shortWinner = selected.find((c) => c.direction === 'short')!;
+  assert.equal(shortWinner.isin, 'DE0000000009');
+  assert.equal(shortWinner.issuer, 'VON');
+  assert.ok(Math.abs(shortWinner.spreadPct - 0.1) < 1e-10);
+
+  const longWinner = selected.find((c) => c.direction === 'long')!;
+  assert.equal(longWinner.isin, 'DE0000000004');
+  assert.equal(longWinner.issuer, 'VON');
+  assert.equal(longWinner.bid, 21.49);
+  assert.equal(longWinner.ask, 21.5);
+  assert.ok(Math.abs(longWinner.spreadPct - computeSpreadPct(21.49, 21.5)!) < 1e-12);
+});
+
+test('isKnockoutsFresh enforces 15-minute TTL, non-negative age, and matching asOf', () => {
+  const now = 1_766_130_000_000;
+  const cached: CachedKnockouts = { asOf: '2026-12-18', fetchedAt: now - 1000, certs: [] };
+
+  assert.equal(isKnockoutsFresh(null, '2026-12-18', now), false);
+  assert.equal(isKnockoutsFresh(cached, '2026-12-18', now), true);
+  assert.equal(isKnockoutsFresh(cached, '2026-12-19', now), false);
+  assert.equal(isKnockoutsFresh(cached, '2026-12-18', cached.fetchedAt + KO_CACHE_TTL_MS - 1), true);
+  assert.equal(isKnockoutsFresh(cached, '2026-12-18', cached.fetchedAt + KO_CACHE_TTL_MS), false);
+  assert.equal(isKnockoutsFresh(cached, '2026-12-18', cached.fetchedAt - 1), false);
+});
+
+test('parseGermanNumber parses localized numbers, strips units/HTML, and rejects placeholders', () => {
+  assert.equal(parseGermanNumber('22.484,5924 Pkt.'), 22484.5924);
+  assert.equal(parseGermanNumber('29,97 EUR'), 29.97);
+  assert.equal(parseGermanNumber('7.653,9078&nbsp;Euro'), 7653.9078);
+  assert.equal(parseGermanNumber('1,0656 USD'), 1.0656);
+  assert.equal(parseGermanNumber('1000,00'), 1000);
+  assert.equal(parseGermanNumber('--'), null);
+  assert.equal(parseGermanNumber('n/a'), null);
+  assert.equal(parseGermanNumber('k.A.'), null);
+  assert.equal(parseGermanNumber(''), null);
+});
+
+test('parseHsbcUidlResponse extracts open-end matching-direction rows from nested UIDL HTML', () => {
+  const tableHtml = `<table>
+    <tr class="footable-header"><th>Header</th></tr>
+    <tr>
+      <td><div id="expandable-DE000HF40NW2-pre"></div></td>
+      <td id="cid0option_type">Call</td>
+      <td id="cid0expiry">open end<sup>1</sup></td>
+      <td id="cid0barrier">22484,5924 Pkt.</td>
+      <td id="cid0bid">29,97 EUR</td>
+      <td id="cid0ask">29,99 EUR</td>
+      <td id="cid0hebel">8,50</td>
+    </tr>
+    <tr>
+      <td><div id="expandable-DE000HF40NW3-pre"></div></td>
+      <td id="cid1option_type">Put</td>
+      <td id="cid1expiry">open end</td>
+      <td id="cid1barrier">26100,00 Pkt.</td>
+      <td id="cid1bid">12,00 EUR</td>
+      <td id="cid1ask">12,02 EUR</td>
+      <td id="cid1hebel">20,00</td>
+    </tr>
+    <tr>
+      <td><div id="expandable-DE000HF40NW4-pre"></div></td>
+      <td id="cid2option_type">Call</td>
+      <td id="cid2expiry">18.06.2027</td>
+      <td id="cid2barrier">22400,00 Pkt.</td>
+      <td id="cid2bid">30,00 EUR</td>
+      <td id="cid2ask">30,02 EUR</td>
+      <td id="cid2hebel">8,10</td>
+    </tr>
+  </table>`;
+
+  const payload = { uidl: JSON.stringify({ changes: [['change', {}, tableHtml]] }) };
+  const longs = parseHsbcUidlResponse(payload, 'long');
+  assert.equal(longs.length, 1);
+  assert.deepEqual(longs[0], {
+    isin: 'DE000HF40NW2',
+    issuer: 'HSBC',
+    direction: 'long',
+    koBarrier: 22484.5924,
+    leverage: 8.5,
+    bid: 29.97,
+    ask: 29.99,
+  });
+
+  const shorts = parseHsbcUidlResponse(payload, 'short');
+  assert.equal(shorts.length, 1);
+  assert.equal(shorts[0].isin, 'DE000HF40NW3');
+});
+
+test('parseSgSearchResponse filters to active open-end products with valid quotes', () => {
+  const payload = {
+    Products: [
+      {
+        Isin: 'DE000SU3WQ55',
+        PutOrCall: 'Call',
+        BarrierTurboCertificate: 19988.62955,
+        CurrentLeverage: 4.6295,
+        Bid: 54.72,
+        Offer: 54.73,
+        MaturityDate: null,
+        TodayBarrierHitDate: null,
+      },
+      {
+        Isin: 'DE000FH05EJ1',
+        PutOrCall: 'Put',
+        BarrierTurboCertificate: 26100,
+        CurrentLeverage: 12,
+        Bid: 1.5,
+        Offer: 1.51,
+        MaturityDate: '2026-12-23T00:00:00',
+        TodayBarrierHitDate: null,
+      },
+      {
+        Isin: 'DE000FA04024',
+        PutOrCall: 'Call',
+        BarrierTurboCertificate: 17.918,
+        CurrentLeverage: 3.75,
+        Bid: 6.45,
+        Offer: 0,
+        MaturityDate: null,
+        TodayBarrierHitDate: null,
+      },
+      {
+        Isin: 'DE000FA04099',
+        PutOrCall: 'Put',
+        BarrierTurboCertificate: 26200,
+        CurrentLeverage: 11,
+        Bid: 5.0,
+        Offer: 5.01,
+        MaturityDate: null,
+        TodayBarrierHitDate: '2026-12-18T10:00:00',
+      },
+    ],
+  };
+
+  const parsed = parseSgSearchResponse(payload);
+  assert.equal(parsed.length, 1);
+  assert.deepEqual(parsed[0], {
+    isin: 'DE000SU3WQ55',
+    issuer: 'SG',
+    direction: 'long',
+    koBarrier: 19988.62955,
+    leverage: 4.6295,
+    bid: 54.72,
+    ask: 54.73,
+  });
+});
+
+test('parseUbsListResponse extracts direct quotes and queues push placeholders', () => {
+  const payload = {
+    data: {
+      rows: [
+        {
+          isin: { value: 'DE000UJ4YJ27' },
+          koLevelRefCurAbsolute: { value: '22.000,0976&nbsp;Euro' },
+          leverage: { value: '7,34' },
+          bid: {
+            value: {
+              value: '--',
+              pushMetaData: { subscribeString: 'sin:53054051|id_market:3231|EUR|bid|snapshot' },
+            },
+          },
+          ask: {
+            value: {
+              value: '--',
+              pushMetaData: { subscribeString: 'sin:53054051|id_market:3231|EUR|ask|snapshot' },
+            },
+          },
+        },
+        {
+          isin: { value: 'DE000UJ4YJ99' },
+          koLevelRefCurAbsolute: { value: '21.950,00&nbsp;Euro' },
+          leverage: { value: '7,20' },
+          bid: { value: { value: '35,10' } },
+          ask: { value: { value: '35,12' } },
+        },
+      ],
+    },
+  };
+
+  const { candidates, pendingPush } = parseUbsListResponse(payload, 'long');
+  assert.equal(candidates.length, 1);
+  assert.deepEqual(candidates[0], {
+    isin: 'DE000UJ4YJ99',
+    issuer: 'UBS',
+    direction: 'long',
+    koBarrier: 21950,
+    leverage: 7.2,
+    bid: 35.1,
+    ask: 35.12,
+  });
+  assert.equal(pendingPush.length, 1);
+  assert.equal(pendingPush[0].isin, 'DE000UJ4YJ27');
+  assert.equal(pendingPush[0].bidSub, 'sin:53054051|id_market:3231|EUR|bid|snapshot');
+});
+
+test('parseVontobelSearchResponse handles Open-End Turbo (5) and Mini-Future (2) payloads', () => {
+  const oePayload = {
+    payload: {
+      items: [
+        {
+          direction: 1,
+          knockOut: 22001.7286,
+          leverage: 7.31,
+          primaryFeatures: [{ type: 16 }, { isin: 'DE000VJ70064', type: 27 }],
+          price: { bid: 34.73, ask: 34.74 },
+        },
+      ],
+    },
+  };
+  const oe = parseVontobelSearchResponse(oePayload, 5);
+  assert.equal(oe.length, 1);
+  assert.deepEqual(oe[0], {
+    isin: 'DE000VJ70064',
+    issuer: 'VON',
+    direction: 'long',
+    koBarrier: 22001.7286,
+    leverage: 7.31,
+    bid: 34.73,
+    ask: 34.74,
+  });
+
+  const mfPayload = {
+    payload: {
+      items: [
+        {
+          direction: 2,
+          stopLoss: 26010.0,
+          leverage: 27.32,
+          primaryFeatures: [{ isin: 'DE000BE7SNH7', type: 27 }],
+          price: { bid: 9.35, ask: 9.36 },
+        },
+      ],
+    },
+  };
+  const mf = parseVontobelSearchResponse(mfPayload, 2);
+  assert.equal(mf.length, 1);
+  assert.deepEqual(mf[0], {
+    isin: 'DE000BE7SNH7',
+    issuer: 'VON',
+    direction: 'short',
+    koBarrier: 26010,
+    leverage: 27.32,
+    bid: 9.35,
+    ask: 9.36,
+  });
+});

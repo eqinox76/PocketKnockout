@@ -592,14 +592,54 @@ button {
   width: 100%;
 }
 
+.ko-status-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 2px 4px;
+  flex-shrink: 0;
+}
+
+.ko-status-text {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ko-status-retry {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--short);
+}
+
+.ko-card--empty {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ko-band-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ko-issuer {
+  font-weight: 700;
+  color: var(--text);
+}
+
 .ko-leverage {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
 }
 
 .ko-spread {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .ko-barrier {
@@ -608,6 +648,11 @@ button {
 }
 
 .ko-distance {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ko-price-row {
   font-size: 11px;
   color: var(--muted);
 }

@@ -1,7 +1,4 @@
-import type { Candle, Direction, KnockoutCert, SymbolDef } from '../types';
-
-const INDEX_EQUITY_DISTANCES = [18, 12, 8, 5] as const;
-const FX_DISTANCES = [6.5, 4.5, 3, 2] as const;
+import type { Candle, SymbolDef } from '../types';
 
 export const SYMBOLS: readonly SymbolDef[] = [
   {
@@ -11,8 +8,7 @@ export const SYMBOLS: readonly SymbolDef[] = [
     yahooSymbol: '^GDAXI',
     exchangeTz: 'Europe/Berlin',
     decimals: 0,
-    seriesCode: 10,
-    koDistancesPct: INDEX_EQUITY_DISTANCES,
+    issuers: { hsbc: 'DAX_POOL', sg: 389, ubs: 1, vontobel: 64 },
   },
   {
     symbol: 'SPX',
@@ -21,8 +17,7 @@ export const SYMBOLS: readonly SymbolDef[] = [
     yahooSymbol: '^GSPC',
     exchangeTz: 'America/New_York',
     decimals: 0,
-    seriesCode: 20,
-    koDistancesPct: INDEX_EQUITY_DISTANCES,
+    issuers: { hsbc: 'US78378X1072', sg: 693, ubs: 451413, vontobel: 70 },
   },
   {
     symbol: 'NDX',
@@ -31,8 +26,7 @@ export const SYMBOLS: readonly SymbolDef[] = [
     yahooSymbol: '^NDX',
     exchangeTz: 'America/New_York',
     decimals: 0,
-    seriesCode: 30,
-    koDistancesPct: INDEX_EQUITY_DISTANCES,
+    issuers: { hsbc: 'US6311011026', sg: 315, ubs: 526295, vontobel: 65 },
   },
   {
     symbol: 'NVDA',
@@ -41,8 +35,7 @@ export const SYMBOLS: readonly SymbolDef[] = [
     yahooSymbol: 'NVDA',
     exchangeTz: 'America/New_York',
     decimals: 2,
-    seriesCode: 40,
-    koDistancesPct: INDEX_EQUITY_DISTANCES,
+    issuers: { hsbc: 'US67066G1040', sg: 320, ubs: 633421, vontobel: 223 },
   },
   {
     symbol: 'SAP',
@@ -51,8 +44,7 @@ export const SYMBOLS: readonly SymbolDef[] = [
     yahooSymbol: 'SAP.DE',
     exchangeTz: 'Europe/Berlin',
     decimals: 2,
-    seriesCode: 50,
-    koDistancesPct: INDEX_EQUITY_DISTANCES,
+    issuers: { hsbc: 'DE0007164600', sg: 476, ubs: 451645, vontobel: 82 },
   },
   {
     symbol: 'EURUSD',
@@ -61,8 +53,7 @@ export const SYMBOLS: readonly SymbolDef[] = [
     yahooSymbol: 'EURUSD=X',
     exchangeTz: 'UTC',
     decimals: 4,
-    seriesCode: 60,
-    koDistancesPct: FX_DISTANCES,
+    issuers: { hsbc: 'EU0009652759', sg: 317, ubs: 624769, vontobel: 5 },
   },
 ];
 
@@ -71,42 +62,6 @@ export const SYMBOL_BY_ID: ReadonlyMap<string, SymbolDef> = new Map(
 );
 
 export const DEFAULT_HISTORY = ['DAX', 'SPX', 'NVDA'] as const;
-
-function roundTo(value: number, decimals: number): number {
-  const factor = 10 ** decimals;
-  return Math.round(value * factor) / factor;
-}
-
-export function buildKnockouts(symbolDef: SymbolDef, spot: number): KnockoutCert[] {
-  if (!Number.isFinite(spot) || spot <= 0) return [];
-
-  const directions: Direction[] = ['short', 'long'];
-  const knockouts: KnockoutCert[] = [];
-
-  for (const direction of directions) {
-    const dirCode = direction === 'short' ? 1 : 2;
-    symbolDef.koDistancesPct.forEach((distPct, idx) => {
-      const factor = direction === 'short' ? 1 + distPct / 100 : 1 - distPct / 100;
-      const koBarrier = roundTo(spot * factor, symbolDef.decimals);
-      const barrierDiff = Math.abs(spot - koBarrier);
-      if (barrierDiff <= 0) return;
-
-      const leverage = roundTo(spot / barrierDiff, 1);
-      const spreadPct = roundTo(0.26 + idx * 0.22 + (direction === 'short' ? 0.05 : 0), 2);
-      const isin = `DE000PK${symbolDef.seriesCode}${dirCode}${String(idx + 1).padStart(2, '0')}`;
-
-      knockouts.push({
-        isin,
-        direction,
-        leverage,
-        koBarrier,
-        spreadPct,
-      });
-    });
-  }
-
-  return knockouts;
-}
 
 export function getSpotStats(
   candles: readonly Candle[],

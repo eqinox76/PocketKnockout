@@ -2,10 +2,26 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fetchFiveYearEod } from '../data/eod';
 import { shouldUpdateEod } from '../data/eodLogic';
 import { computeBlockBootstrapFan, isFanFresh } from '../data/fan';
-import { buildKnockouts, formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
+import { isKnockoutsFresh } from '../data/knockoutLogic';
+import { fetchKnockoutsForBands } from '../data/knockouts';
+import { formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
 import { computeVolatilityBands } from '../data/volatility';
-import { loadCachedFan, saveCachedFan } from '../storage';
-import type { CachedEod, CachedFan, KnockoutCert, SymbolDef, VolatilityWindowKey } from '../types';
+import {
+  loadCachedFan,
+  loadCachedKnockouts,
+  saveCachedFan,
+  saveCachedKnockouts,
+} from '../storage';
+import type {
+  CachedEod,
+  CachedFan,
+  CachedKnockouts,
+  Direction,
+  KnockoutCert,
+  SymbolDef,
+  VolatilityBand,
+  VolatilityWindowKey,
+} from '../types';
 import { BAND_COLORS, Chart } from './Chart';
 
 interface AnalysisViewProps {
@@ -16,6 +32,11 @@ interface AnalysisViewProps {
 }
 
 const DEFAULT_VISIBLE_WINDOWS: readonly VolatilityWindowKey[] = ['1y', '1q', '1m'];
+
+function formatEurPrice(value: number): string {
+  const decimals = value < 0.1 ? 3 : 2;
+  return `${value.toFixed(decimals)} €`;
+}
 
 export function AnalysisView({
   symbolDef,
@@ -28,6 +49,12 @@ export function AnalysisView({
   );
   const [error, setError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
+  const [cachedKo, setCachedKo] = useState<CachedKnockouts | null>(() =>
+    loadCachedKnockouts(symbolDef.symbol),
+  );
+  const [koLoading, setKoLoading] = useState(false);
+  const [koError, setKoError] = useState<string | null>(null);
+  const [koRetryToken, setKoRetryToken] = useState(0);
   const [visibleWindows, setVisibleWindows] = useState<Set<VolatilityWindowKey>>(
     () => new Set(DEFAULT_VISIBLE_WINDOWS),
   );
@@ -92,13 +119,45 @@ export function AnalysisView({
     }
   }, [symbolDef.symbol, fanResult]);
 
-  const knockouts = useMemo(
-    () => (stats ? buildKnockouts(symbolDef, stats.spot) : []),
-    [symbolDef, stats],
-  );
+  useEffect(() => {
+    if (!stats || bands.length === 0) return;
 
-  const shortKOs = knockouts.filter((k) => k.direction === 'short');
-  const longKOs = knockouts.filter((k) => k.direction === 'long');
+    if (koRetryToken === 0 && isKnockoutsFresh(cachedKo, stats.asOf, Date.now())) {
+      setKoLoading(false);
+      setKoError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setKoLoading(true);
+    setKoError(null);
+
+    fetchKnockoutsForBands(symbolDef, bands, stats.asOf)
+      .then((fresh) => {
+        if (cancelled) return;
+        saveCachedKnockouts(symbolDef.symbol, fresh);
+        setCachedKo(fresh);
+        setKoLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setKoError(err instanceof Error ? err.message : 'Failed to load KO quotes');
+        setKoLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [symbolDef.symbol, stats?.asOf, bands, koRetryToken]);
+
+  const certsBySlot = useMemo(() => {
+    const map = new Map<string, KnockoutCert>();
+    if (!cachedKo || !stats || cachedKo.asOf !== stats.asOf) return map;
+    for (const cert of cachedKo.certs) {
+      map.set(`${cert.direction}:${cert.bandKey}`, cert);
+    }
+    return map;
+  }, [cachedKo, stats?.asOf]);
 
   function toggleWindow(key: VolatilityWindowKey) {
     setVisibleWindows((prev) => {
@@ -125,7 +184,20 @@ export function AnalysisView({
     }
   }
 
-  function renderCard(cert: KnockoutCert, spot: number) {
+  function renderBandSlot(band: VolatilityBand, direction: Direction, spot: number) {
+    const cert = certsBySlot.get(`${direction}:${band.key}`);
+    if (!cert) {
+      return (
+        <div key={`${direction}:${band.key}`} class="ko-card ko-card--empty">
+          <span class="ko-band-tag">
+            <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[band.key] }} />
+            <span>{band.label}</span>
+          </span>
+          <span class="ko-spread">{koLoading ? 'Loading…' : 'No KO ≤ 1%'}</span>
+        </div>
+      );
+    }
+
     const distPct = spot !== 0 ? ((cert.koBarrier - spot) / spot) * 100 : 0;
     const isCopied = copiedIsin === cert.isin;
     const dirClass = cert.direction === 'long' ? 'ko-card--long' : 'ko-card--short';
@@ -139,14 +211,24 @@ export function AnalysisView({
         onClick={() => void handleCopyIsin(cert.isin)}
       >
         <div class="ko-card-row">
-          <span class="ko-leverage num">{cert.leverage.toFixed(1)}x</span>
-          <span class="ko-spread num">Spr {cert.spreadPct.toFixed(2)}%</span>
+          <span class="ko-band-tag">
+            <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[cert.bandKey] }} />
+            <span>{band.label}</span>
+            <span class="ko-leverage num">{cert.leverage.toFixed(1)}x</span>
+          </span>
+          <span class="ko-spread num">
+            <span class="ko-issuer">{cert.issuer}</span> Spr {cert.spreadPct.toFixed(2)}%
+          </span>
         </div>
         <div class="ko-card-row">
           <span class="ko-barrier num">
             KO {formatPrice(cert.koBarrier, symbolDef.decimals)}
           </span>
           <span class="ko-distance num">{formatSignedPct(distPct)}</span>
+        </div>
+        <div class="ko-card-row ko-price-row num">
+          <span>Bid {formatEurPrice(cert.bid)}</span>
+          <span>Ask {formatEurPrice(cert.ask)}</span>
         </div>
       </button>
     );
@@ -275,20 +357,37 @@ export function AnalysisView({
 
       <section class="analysis-ko-pane">
         {stats ? (
-          <div class="ko-columns">
-            <div class="ko-column">
-              <div class="ko-col-header ko-col-header--short">SHORT</div>
-              <div class="ko-list">
-                {shortKOs.map((cert) => renderCard(cert, stats.spot))}
+          <>
+            {(koLoading || koError) && (
+              <div class="ko-status-bar">
+                {koLoading ? (
+                  <span class="ko-status-text">Updating KO quotes…</span>
+                ) : (
+                  <button
+                    type="button"
+                    class="ko-status-retry"
+                    onClick={() => setKoRetryToken((n) => n + 1)}
+                  >
+                    {koError} · Retry
+                  </button>
+                )}
+              </div>
+            )}
+            <div class="ko-columns">
+              <div class="ko-column">
+                <div class="ko-col-header ko-col-header--short">SHORT</div>
+                <div class="ko-list">
+                  {bands.map((band) => renderBandSlot(band, 'short', stats.spot))}
+                </div>
+              </div>
+              <div class="ko-column">
+                <div class="ko-col-header ko-col-header--long">LONG</div>
+                <div class="ko-list">
+                  {bands.map((band) => renderBandSlot(band, 'long', stats.spot))}
+                </div>
               </div>
             </div>
-            <div class="ko-column">
-              <div class="ko-col-header ko-col-header--long">LONG</div>
-              <div class="ko-list">
-                {longKOs.map((cert) => renderCard(cert, stats.spot))}
-              </div>
-            </div>
-          </div>
+          </>
         ) : (
           <div class="ko-empty">
             {isLoading ? 'Loading certificates…' : 'Waiting for EOD spot price'}

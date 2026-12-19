@@ -10,12 +10,31 @@ export interface Candle {
   close: number;
 }
 
+export type IssuerId = 'HSBC' | 'SG' | 'UBS' | 'VON';
+
+export interface SymbolIssuerIds {
+  hsbc: string;
+  sg: number;
+  ubs: number;
+  vontobel: number;
+}
+
 export interface KnockoutCert {
   isin: string;
+  issuer: IssuerId;
+  bandKey: VolatilityWindowKey;
   direction: Direction;
   leverage: number;
   koBarrier: number;
+  bid: number;
+  ask: number;
   spreadPct: number;
+}
+
+export interface CachedKnockouts {
+  asOf: string;
+  fetchedAt: number;
+  certs: KnockoutCert[];
 }
 
 export interface SymbolDef {
@@ -25,8 +44,7 @@ export interface SymbolDef {
   yahooSymbol: string;
   exchangeTz: string;
   decimals: number;
-  seriesCode: number;
-  koDistancesPct: readonly number[];
+  issuers: SymbolIssuerIds;
 }
 
 export interface CachedEod {
