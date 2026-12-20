@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeSpreadPct,
+  filterKnockoutBands,
   getBandTargetRanges,
   isKnockoutsFresh,
   KO_CACHE_TTL_MS,
@@ -28,6 +29,60 @@ const SAMPLE_BANDS: readonly VolatilityBand[] = [
     upperPct: 8.3,
   },
 ];
+
+function makeBand(
+  key: '1y' | '1q' | '1m',
+  horizonDays: number,
+  annualizedVol: number,
+): VolatilityBand {
+  return {
+    key,
+    label: key.toUpperCase() as '1Y' | '1Q' | '1M',
+    horizonDays,
+    sampleReturns: horizonDays,
+    annualizedVol,
+    lower: 22000,
+    upper: 26000,
+    lowerPct: -8.3,
+    upperPct: 8.3,
+  };
+}
+
+test('filterKnockoutBands drops longer-term bands when shorter-term vol is higher', () => {
+  const keys = (bands: readonly VolatilityBand[]) => filterKnockoutBands(bands).map((b) => b.key);
+
+  // Normal regime: 1M <= 1Q <= 1Y -> keep all
+  assert.deepEqual(
+    keys([makeBand('1y', 252, 0.2), makeBand('1q', 63, 0.16), makeBand('1m', 21, 0.12)]),
+    ['1y', '1q', '1m'],
+  );
+
+  // Equal vols -> keep all
+  assert.deepEqual(
+    keys([makeBand('1y', 252, 0.15), makeBand('1q', 63, 0.15), makeBand('1m', 21, 0.15)]),
+    ['1y', '1q', '1m'],
+  );
+
+  // 1M spike above both 1Q and 1Y -> keep only 1M
+  assert.deepEqual(
+    keys([makeBand('1y', 252, 0.15), makeBand('1q', 63, 0.18), makeBand('1m', 21, 0.25)]),
+    ['1m'],
+  );
+
+  // 1Q above 1Y, 1M calmed below 1Q -> drop 1Y, keep 1Q and 1M
+  assert.deepEqual(
+    keys([makeBand('1y', 252, 0.12), makeBand('1q', 63, 0.2), makeBand('1m', 21, 0.18)]),
+    ['1q', '1m'],
+  );
+
+  // 1M above 1Q but still below 1Y -> drop 1Q, keep 1Y and 1M
+  assert.deepEqual(
+    keys([makeBand('1y', 252, 0.2), makeBand('1q', 63, 0.14), makeBand('1m', 21, 0.16)]),
+    ['1y', '1m'],
+  );
+
+  assert.deepEqual(filterKnockoutBands([]), []);
+});
 
 test('getBandTargetRanges builds 1% buffer outside lower and upper band boundaries', () => {
   const ranges = getBandTargetRanges(SAMPLE_BANDS);

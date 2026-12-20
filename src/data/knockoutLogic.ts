@@ -40,6 +40,16 @@ const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{10}$/;
 const HSBC_ROW_RE = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
 const HSBC_ISIN_RE = /expandable-([A-Z]{2}[A-Z0-9]{10})-pre/;
 
+export function filterKnockoutBands(bands: readonly VolatilityBand[]): VolatilityBand[] {
+  return bands.filter(
+    (band) =>
+      !bands.some(
+        (other) =>
+          other.horizonDays < band.horizonDays && other.annualizedVol > band.annualizedVol,
+      ),
+  );
+}
+
 export function getBandTargetRanges(bands: readonly VolatilityBand[]): BandTarget[] {
   const targets: BandTarget[] = [];
 

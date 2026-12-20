@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { fetchFiveYearEod } from '../data/eod';
 import { shouldUpdateEod } from '../data/eodLogic';
 import { computeBlockBootstrapFan, isFanFresh } from '../data/fan';
-import { isKnockoutsFresh } from '../data/knockoutLogic';
+import { filterKnockoutBands, isKnockoutsFresh } from '../data/knockoutLogic';
 import { fetchKnockoutsForBands } from '../data/knockouts';
 import { formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
 import { computeVolatilityBands } from '../data/volatility';
@@ -94,6 +94,7 @@ export function AnalysisView({
   const candles = cachedEod?.candles ?? [];
   const stats = useMemo(() => getSpotStats(candles), [candles]);
   const bands = useMemo(() => computeVolatilityBands(candles), [candles]);
+  const koBands = useMemo(() => filterKnockoutBands(bands), [bands]);
   const fanResult = useMemo<{ fan: CachedFan | null; computed: boolean }>(() => {
     if (candles.length === 0) return { fan: null, computed: false };
     const stored = loadCachedFan(symbolDef.symbol);
@@ -114,7 +115,7 @@ export function AnalysisView({
   }, [symbolDef.symbol, fanResult]);
 
   useEffect(() => {
-    if (!stats || bands.length === 0) return;
+    if (!stats || koBands.length === 0) return;
 
     if (koRetryToken === 0 && isKnockoutsFresh(cachedKo, stats.asOf, Date.now())) {
       setKoLoading(false);
@@ -126,7 +127,7 @@ export function AnalysisView({
     setKoLoading(true);
     setKoError(null);
 
-    fetchKnockoutsForBands(symbolDef, bands, stats.asOf)
+    fetchKnockoutsForBands(symbolDef, koBands, stats.asOf)
       .then((fresh) => {
         if (cancelled) return;
         saveCachedKnockouts(symbolDef.symbol, fresh);
@@ -142,7 +143,7 @@ export function AnalysisView({
     return () => {
       cancelled = true;
     };
-  }, [symbolDef.symbol, stats?.asOf, bands, koRetryToken]);
+  }, [symbolDef.symbol, stats?.asOf, koBands, koRetryToken]);
 
   const certsBySlot = useMemo(() => {
     const map = new Map<string, KnockoutCert>();
@@ -319,13 +320,13 @@ export function AnalysisView({
               <div class="ko-column">
                 <div class="ko-col-header ko-col-header--short">SHORT</div>
                 <div class="ko-list">
-                  {bands.map((band) => renderBandSlot(band, 'short', stats.spot))}
+                  {koBands.map((band) => renderBandSlot(band, 'short', stats.spot))}
                 </div>
               </div>
               <div class="ko-column">
                 <div class="ko-col-header ko-col-header--long">LONG</div>
                 <div class="ko-list">
-                  {bands.map((band) => renderBandSlot(band, 'long', stats.spot))}
+                  {koBands.map((band) => renderBandSlot(band, 'long', stats.spot))}
                 </div>
               </div>
             </div>
