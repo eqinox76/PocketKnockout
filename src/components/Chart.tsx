@@ -17,6 +17,7 @@ import {
   mapLogicalRange,
   nextResolutionForSpan,
   pickInitialResolution,
+  zoomLogicalRange,
   type CandleResolution,
 } from '../data/candles';
 import { aggregateWeeklyFanPoints } from '../data/fan';
@@ -34,6 +35,14 @@ const BAND_LINE_STYLES: Record<VolatilityWindowKey, LineStyle> = {
   '1q': LineStyle.Dashed,
   '1m': LineStyle.Dashed,
 };
+
+const MIN_BAR_SPACING = 0.25;
+const TAP_MAX_DURATION_MS = 250;
+const DOUBLE_TAP_MAX_DELAY_MS = 300;
+const TAP_MAX_MOVE_PX = 14;
+const DOUBLE_TAP_MAX_DIST_PX = 36;
+const ZOOM_SENSITIVITY_PX = 160;
+const MIN_VISIBLE_BARS = 5;
 
 interface ChartProps {
   symbol: string;
@@ -106,7 +115,7 @@ export function Chart({
       },
       timeScale: {
         borderColor: '#21262d',
-        minBarSpacing: 0.25,
+        minBarSpacing: MIN_BAR_SPACING,
       },
       autoSize: true,
     });
@@ -185,6 +194,147 @@ export function Chart({
 
     chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
 
+    interface TapPoint {
+      time: number;
+      x: number;
+      y: number;
+    }
+
+    let firstTapStart: TapPoint | null = null;
+    let lastTap: TapPoint | null = null;
+    let zoomGesture: { lastY: number; anchorFraction: number } | null = null;
+
+    const getPlotBounds = () => {
+      const rect = container.getBoundingClientRect();
+      return {
+        left: rect.left,
+        top: rect.top,
+        plotWidth: Math.max(1, rect.width - chart.priceScale('right').width()),
+        plotHeight: Math.max(1, rect.height - chart.timeScale().height()),
+      };
+    };
+
+    const resetTouchState = () => {
+      firstTapStart = null;
+      lastTap = null;
+      zoomGesture = null;
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        resetTouchState();
+        return;
+      }
+
+      const touch = e.touches[0];
+      const bounds = getPlotBounds();
+      const localX = touch.clientX - bounds.left;
+      const localY = touch.clientY - bounds.top;
+
+      if (localX < 0 || localX >= bounds.plotWidth || localY < 0 || localY >= bounds.plotHeight) {
+        firstTapStart = null;
+        lastTap = null;
+        return;
+      }
+
+      const now = e.timeStamp;
+      if (
+        lastTap !== null &&
+        now - lastTap.time <= DOUBLE_TAP_MAX_DELAY_MS &&
+        Math.hypot(touch.clientX - lastTap.x, touch.clientY - lastTap.y) <= DOUBLE_TAP_MAX_DIST_PX
+      ) {
+        zoomGesture = {
+          lastY: touch.clientY,
+          anchorFraction: localX / bounds.plotWidth,
+        };
+        firstTapStart = null;
+        lastTap = null;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+
+      firstTapStart = { time: now, x: touch.clientX, y: touch.clientY };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (zoomGesture) {
+        if (e.touches.length !== 1) {
+          zoomGesture = null;
+          return;
+        }
+
+        const touch = e.touches[0];
+        e.preventDefault();
+        e.stopPropagation();
+
+        const deltaY = touch.clientY - zoomGesture.lastY;
+        zoomGesture.lastY = touch.clientY;
+        if (deltaY === 0 || isSwitchingRef.current) return;
+
+        const currentRange = chart.timeScale().getVisibleLogicalRange();
+        if (!currentRange) return;
+
+        const bounds = getPlotBounds();
+        const timelineLen =
+          resolutionRef.current === '1w'
+            ? weeklyTimelineRef.current.length
+            : dailyTimelineRef.current.length;
+        const maxSpan = Math.min(
+          bounds.plotWidth / MIN_BAR_SPACING,
+          Math.max(timelineLen * 1.35, 60),
+        );
+        const nextRange = zoomLogicalRange(currentRange, zoomGesture.anchorFraction, deltaY, {
+          sensitivityPx: ZOOM_SENSITIVITY_PX,
+          minSpan: MIN_VISIBLE_BARS,
+          maxSpan,
+        });
+        chart.timeScale().setVisibleLogicalRange(nextRange);
+        return;
+      }
+
+      if (firstTapStart && e.touches.length === 1) {
+        const touch = e.touches[0];
+        if (
+          Math.hypot(touch.clientX - firstTapStart.x, touch.clientY - firstTapStart.y) >
+          TAP_MAX_MOVE_PX
+        ) {
+          firstTapStart = null;
+        }
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (zoomGesture) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.touches.length === 0) {
+          zoomGesture = null;
+        }
+        return;
+      }
+
+      if (firstTapStart && e.touches.length === 0 && e.changedTouches.length === 1) {
+        const touch = e.changedTouches[0];
+        const withinTime = e.timeStamp - firstTapStart.time <= TAP_MAX_DURATION_MS;
+        const withinDist =
+          Math.hypot(touch.clientX - firstTapStart.x, touch.clientY - firstTapStart.y) <=
+          TAP_MAX_MOVE_PX;
+        lastTap =
+          withinTime && withinDist ? { time: e.timeStamp, x: touch.clientX, y: touch.clientY } : null;
+        firstTapStart = null;
+      }
+    };
+
+    const onTouchCancel = () => {
+      resetTouchState();
+    };
+
+    container.addEventListener('touchstart', onTouchStart, { capture: true, passive: false });
+    container.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
+    container.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+    container.addEventListener('touchcancel', onTouchCancel, { capture: true });
+
     chartRef.current = chart;
     seriesRef.current = series;
     medianSeriesRef.current = medianSeries;
@@ -199,6 +349,10 @@ export function Chart({
         window.cancelAnimationFrame(unlockRafId);
       }
       isSwitchingRef.current = false;
+      container.removeEventListener('touchstart', onTouchStart, { capture: true });
+      container.removeEventListener('touchmove', onTouchMove, { capture: true });
+      container.removeEventListener('touchend', onTouchEnd, { capture: true });
+      container.removeEventListener('touchcancel', onTouchCancel, { capture: true });
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
       medianSeries.detachPrimitive(fanPrimitive);
       priceLinesRef.current = [];

@@ -8,6 +8,7 @@ import {
   mapLogicalRange,
   nextResolutionForSpan,
   pickInitialResolution,
+  zoomLogicalRange,
 } from '../src/data/candles.ts';
 import type { Candle } from '../src/types.ts';
 
@@ -116,4 +117,48 @@ test('mapLogicalRange preserves time span and empty margins across 1d and 1w', (
   );
   assert.ok(Math.abs(withMargins.from - -1) < 1e-9);
   assert.ok(withMargins.to > lastWeekly + 1);
+});
+
+test('zoomLogicalRange zooms exponentially around the anchor and clamps span and anchor', () => {
+  const opts = { sensitivityPx: 160, minSpan: 5, maxSpan: 200 };
+  const initial = { from: 100, to: 200 }; // span = 100
+  const anchorFraction = 0.7;
+  const anchor = initial.from + (initial.to - initial.from) * anchorFraction; // 170
+
+  // Dragging up (deltaY < 0) zooms in (reduces span) and keeps anchor fixed
+  const zoomedIn = zoomLogicalRange(initial, anchorFraction, -80, opts);
+  const inSpan = zoomedIn.to - zoomedIn.from;
+  assert.ok(inSpan < 100);
+  assert.ok(Math.abs(inSpan - 100 * Math.exp(-0.5)) < 1e-9);
+  assert.ok(Math.abs(zoomedIn.from + inSpan * anchorFraction - anchor) < 1e-9);
+
+  // Dragging down (deltaY > 0) zooms out (increases span) and keeps anchor fixed
+  const zoomedOut = zoomLogicalRange(initial, anchorFraction, 80, opts);
+  const outSpan = zoomedOut.to - zoomedOut.from;
+  assert.ok(outSpan > 100);
+  assert.ok(Math.abs(outSpan - 100 * Math.exp(0.5)) < 1e-9);
+  assert.ok(Math.abs(zoomedOut.from + outSpan * anchorFraction - anchor) < 1e-9);
+
+  // Zero movement returns range unchanged
+  assert.equal(zoomLogicalRange(initial, anchorFraction, 0, opts), initial);
+
+  // Degenerate ranges return unchanged
+  const empty = { from: 50, to: 50 };
+  assert.equal(zoomLogicalRange(empty, 0.5, -50, opts), empty);
+
+  // Clamps to minSpan and maxSpan
+  const clampedMin = zoomLogicalRange(initial, 0.5, -2000, opts);
+  assert.equal(clampedMin.to - clampedMin.from, opts.minSpan);
+  assert.ok(Math.abs((clampedMin.from + clampedMin.to) / 2 - 150) < 1e-9);
+
+  const clampedMax = zoomLogicalRange(initial, 0.5, 2000, opts);
+  assert.equal(clampedMax.to - clampedMax.from, opts.maxSpan);
+  assert.ok(Math.abs((clampedMax.from + clampedMax.to) / 2 - 150) < 1e-9);
+
+  // Clamps anchorFraction to [0, 1]
+  const clampedLeft = zoomLogicalRange(initial, -0.5, -80, opts);
+  assert.ok(Math.abs(clampedLeft.from - initial.from) < 1e-9);
+
+  const clampedRight = zoomLogicalRange(initial, 1.5, -80, opts);
+  assert.ok(Math.abs(clampedRight.to - initial.to) < 1e-9);
 });

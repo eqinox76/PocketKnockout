@@ -118,6 +118,35 @@ export function mapLogicalRange(
   };
 }
 
+export interface ZoomLogicalRangeOptions {
+  sensitivityPx: number;
+  minSpan: number;
+  maxSpan: number;
+}
+
+export function zoomLogicalRange(
+  range: LogicalTimeRange,
+  anchorFraction: number,
+  deltaY: number,
+  options: ZoomLogicalRangeOptions,
+): LogicalTimeRange {
+  const span = range.to - range.from;
+  if (span <= 0 || !Number.isFinite(span) || deltaY === 0) {
+    return range;
+  }
+
+  const clampedAnchor = Math.min(1, Math.max(0, anchorFraction));
+  const anchor = range.from + span * clampedAnchor;
+  const scale = Math.exp(deltaY / options.sensitivityPx);
+  const clampedMax = Math.max(options.maxSpan, options.minSpan);
+  const nextSpan = Math.min(clampedMax, Math.max(options.minSpan, span * scale));
+  const from = anchor - nextSpan * clampedAnchor;
+  return {
+    from,
+    to: from + nextSpan,
+  };
+}
+
 export function pickInitialResolution(candles: readonly Candle[]): CandleResolution {
   if (candles.length < 2) return '1d';
   const span = calendarSpanDays(candles[0].time, candles[candles.length - 1].time);
