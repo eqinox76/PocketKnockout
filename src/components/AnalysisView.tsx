@@ -20,7 +20,6 @@ import type {
   KnockoutCert,
   SymbolDef,
   VolatilityBand,
-  VolatilityWindowKey,
 } from '../types';
 import { BAND_COLORS, Chart } from './Chart';
 
@@ -30,8 +29,6 @@ interface AnalysisViewProps {
   onEodLoaded: (symbol: string, data: CachedEod) => void;
   onBack: () => void;
 }
-
-const DEFAULT_VISIBLE_WINDOWS: readonly VolatilityWindowKey[] = ['1y', '1q', '1m'];
 
 function formatEurPrice(value: number): string {
   const decimals = value < 0.1 ? 3 : 2;
@@ -55,9 +52,6 @@ export function AnalysisView({
   const [koLoading, setKoLoading] = useState(false);
   const [koError, setKoError] = useState<string | null>(null);
   const [koRetryToken, setKoRetryToken] = useState(0);
-  const [visibleWindows, setVisibleWindows] = useState<Set<VolatilityWindowKey>>(
-    () => new Set(DEFAULT_VISIBLE_WINDOWS),
-  );
   const [copiedIsin, setCopiedIsin] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
 
@@ -158,15 +152,6 @@ export function AnalysisView({
     }
     return map;
   }, [cachedKo, stats?.asOf]);
-
-  function toggleWindow(key: VolatilityWindowKey) {
-    setVisibleWindows((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
 
   async function handleCopyIsin(isin: string) {
     try {
@@ -275,7 +260,6 @@ export function AnalysisView({
               candles={candles}
               fanPoints={fan?.points ?? []}
               bands={bands}
-              visibleWindows={visibleWindows}
             />
             {isLoading ? (
               <div class="chart-status">
@@ -312,48 +296,6 @@ export function AnalysisView({
           </div>
         )}
       </section>
-
-      {bands.length > 0 && (
-        <section class="vol-panel" aria-label="2-sigma volatility bands">
-          <div class="vol-header">
-            <span>±2σ BANDS</span>
-            <span>LOWER</span>
-            <span>UPPER</span>
-            <span>VOL</span>
-          </div>
-          <div class="vol-rows">
-            {bands.map((band) => {
-              const isVisible = visibleWindows.has(band.key);
-              return (
-                <button
-                  key={band.key}
-                  type="button"
-                  class={`vol-row ${isVisible ? '' : 'vol-row--off'}`}
-                  aria-pressed={isVisible}
-                  onClick={() => toggleWindow(band.key)}
-                >
-                  <span class="vol-win">
-                    <span
-                      class="vol-dot"
-                      style={{ backgroundColor: BAND_COLORS[band.key] }}
-                    />
-                    <span>{band.label}</span>
-                  </span>
-                  <span class="vol-cell num">
-                    <span class="vol-val">{formatPrice(band.lower, symbolDef.decimals)}</span>
-                    <span class="vol-pct pct-short">{formatSignedPct(band.lowerPct)}</span>
-                  </span>
-                  <span class="vol-cell num">
-                    <span class="vol-val">{formatPrice(band.upper, symbolDef.decimals)}</span>
-                    <span class="vol-pct pct-long">{formatSignedPct(band.upperPct)}</span>
-                  </span>
-                  <span class="vol-ann num">{(band.annualizedVol * 100).toFixed(1)}%</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       <section class="analysis-ko-pane">
         {stats ? (

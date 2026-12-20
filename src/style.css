@@ -399,96 +399,11 @@ button {
   background: #1c222b;
 }
 
-.vol-panel {
-  flex-shrink: 0;
-  padding: 6px 10px 7px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
-}
-
-.vol-header {
-  display: grid;
-  grid-template-columns: 44px 1fr 1fr 44px;
-  gap: 6px;
-  padding: 0 6px 4px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-}
-
-.vol-header > :nth-child(2),
-.vol-header > :nth-child(3),
-.vol-header > :nth-child(4) {
-  text-align: right;
-}
-
-.vol-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.vol-row {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 44px 1fr 1fr 44px;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 6px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  font-size: 12px;
-  text-align: left;
-  transition: opacity 120ms ease;
-}
-
-.vol-row:active {
-  background: #1c222b;
-}
-
-.vol-row--off {
-  opacity: 0.45;
-}
-
-.vol-win {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 700;
-}
-
 .vol-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
   flex-shrink: 0;
-}
-
-.vol-cell {
-  display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: 4px;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-.vol-val {
-  font-weight: 600;
-}
-
-.vol-pct {
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.vol-ann {
-  text-align: right;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
 }
 
 .analysis-ko-pane {

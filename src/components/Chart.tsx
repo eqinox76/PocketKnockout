@@ -50,7 +50,6 @@ interface ChartProps {
   candles: readonly Candle[];
   fanPoints: readonly FanPoint[];
   bands: readonly VolatilityBand[];
-  visibleWindows: ReadonlySet<VolatilityWindowKey>;
 }
 
 function toMedianLineData(points: readonly FanPoint[]) {
@@ -63,7 +62,6 @@ export function Chart({
   candles,
   fanPoints,
   bands,
-  visibleWindows,
 }: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -430,8 +428,6 @@ export function Chart({
     priceLinesRef.current = [];
 
     for (const band of bands) {
-      if (!visibleWindows.has(band.key)) continue;
-
       const color = BAND_COLORS[band.key];
       const lineStyle = BAND_LINE_STYLES[band.key];
 
@@ -454,7 +450,7 @@ export function Chart({
         }),
       );
     }
-  }, [symbol, decimals, bands, visibleWindows]);
+  }, [symbol, decimals, bands]);
 
   return (
     <div class="chart-wrap">
