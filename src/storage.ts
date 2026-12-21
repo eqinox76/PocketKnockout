@@ -2,11 +2,16 @@ import type {
   CachedEod,
   CachedFan,
   CachedKnockouts,
+  CachedSolvedKnockouts,
   Candle,
+  ChartOverlayMode,
   Direction,
   FanPoint,
+  FinancingRatePreset,
   IssuerId,
   KnockoutCert,
+  SolverSettings,
+  TargetPMode,
   VolatilityWindowKey,
 } from './types';
 
@@ -14,11 +19,22 @@ const HISTORY_KEY = 'pk.history.v1';
 const EOD_KEY_PREFIX = 'pk.eod.v2.';
 const FAN_KEY_PREFIX = 'pk.fan.v1.';
 const KO_KEY_PREFIX = 'pk.ko.v1.';
+const M1_KO_KEY_PREFIX = 'pk.m1ko.v1.';
+const SOLVER_SETTINGS_KEY = 'pk.solver.v1';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{10}$/;
 const VALID_ISSUERS = new Set<IssuerId>(['HSBC', 'SG', 'UBS', 'VON']);
 const VALID_WINDOWS = new Set<VolatilityWindowKey>(['1y', '1q', '1m']);
 const VALID_DIRECTIONS = new Set<Direction>(['long', 'short']);
+const VALID_TARGET_P_MODES = new Set<TargetPMode>(['auto', 0.05, 0.02, 0.01]);
+const VALID_FINANCING_RATES = new Set<FinancingRatePreset>([0, 0.045, 0.07]);
+const VALID_CHART_OVERLAYS = new Set<ChartOverlayMode>(['both', 'm1', 'sigma']);
+
+export const DEFAULT_SOLVER_SETTINGS: SolverSettings = {
+  targetPMode: 'auto',
+  financingRate: 0.045,
+  chartOverlay: 'both',
+};
 
 function isPositiveFinite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -247,6 +263,80 @@ export function loadCachedKnockouts(symbol: string): CachedKnockouts | null {
 export function saveCachedKnockouts(symbol: string, data: CachedKnockouts): void {
   try {
     localStorage.setItem(`${KO_KEY_PREFIX}${symbol}`, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export function loadSolverSettings(): SolverSettings {
+  try {
+    const raw = localStorage.getItem(SOLVER_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SOLVER_SETTINGS };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SOLVER_SETTINGS };
+    const s = parsed as Partial<SolverSettings>;
+    return {
+      targetPMode:
+        s.targetPMode !== undefined && VALID_TARGET_P_MODES.has(s.targetPMode)
+          ? s.targetPMode
+          : DEFAULT_SOLVER_SETTINGS.targetPMode,
+      financingRate:
+        s.financingRate !== undefined && VALID_FINANCING_RATES.has(s.financingRate)
+          ? s.financingRate
+          : DEFAULT_SOLVER_SETTINGS.financingRate,
+      chartOverlay:
+        s.chartOverlay !== undefined && VALID_CHART_OVERLAYS.has(s.chartOverlay)
+          ? s.chartOverlay
+          : DEFAULT_SOLVER_SETTINGS.chartOverlay,
+    };
+  } catch {
+    return { ...DEFAULT_SOLVER_SETTINGS };
+  }
+}
+
+export function saveSolverSettings(settings: SolverSettings): void {
+  try {
+    localStorage.setItem(SOLVER_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function isValidCachedSolvedKnockouts(data: unknown): data is CachedSolvedKnockouts {
+  if (!data || typeof data !== 'object') return false;
+  const d = data as Partial<CachedSolvedKnockouts>;
+  if (
+    typeof d.asOf !== 'string' ||
+    !ISO_DATE_RE.test(d.asOf) ||
+    typeof d.paramsKey !== 'string' ||
+    typeof d.fetchedAt !== 'number' ||
+    !Number.isFinite(d.fetchedAt) ||
+    !Array.isArray(d.certs)
+  ) {
+    return false;
+  }
+
+  for (const item of d.certs) {
+    if (!isValidKnockoutCert(item)) return false;
+  }
+
+  return true;
+}
+
+export function loadCachedSolvedKnockouts(symbol: string): CachedSolvedKnockouts | null {
+  try {
+    const raw = localStorage.getItem(`${M1_KO_KEY_PREFIX}${symbol}`);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return isValidCachedSolvedKnockouts(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedSolvedKnockouts(symbol: string, data: CachedSolvedKnockouts): void {
+  try {
+    localStorage.setItem(`${M1_KO_KEY_PREFIX}${symbol}`, JSON.stringify(data));
   } catch {
     // Ignore storage quota or private-mode errors
   }

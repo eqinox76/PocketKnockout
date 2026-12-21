@@ -1,8 +1,10 @@
 import type {
   CachedKnockouts,
+  CachedSolvedKnockouts,
   Direction,
   IssuerId,
   KnockoutCert,
+  SolvedBarrier,
   VolatilityBand,
   VolatilityWindowKey,
 } from '../types';
@@ -78,6 +80,34 @@ export function getBandTargetRanges(bands: readonly VolatilityBand[]): BandTarge
   return targets;
 }
 
+export function getSolvedBarrierTargetRanges(barriers: readonly SolvedBarrier[]): BandTarget[] {
+  const targets: BandTarget[] = [];
+
+  for (const item of barriers) {
+    if (!Number.isFinite(item.barrier) || item.barrier <= 0) continue;
+
+    if (item.direction === 'short') {
+      targets.push({
+        bandKey: item.key,
+        direction: 'short',
+        boundary: item.barrier,
+        minBarrier: item.barrier,
+        maxBarrier: item.barrier * (1 + MAX_BARRIER_BUFFER_PCT),
+      });
+    } else {
+      targets.push({
+        bandKey: item.key,
+        direction: 'long',
+        boundary: item.barrier,
+        minBarrier: item.barrier * (1 - MAX_BARRIER_BUFFER_PCT),
+        maxBarrier: item.barrier,
+      });
+    }
+  }
+
+  return targets;
+}
+
 export function computeSpreadPct(bid: number, ask: number): number | null {
   if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) {
     return null;
@@ -85,11 +115,10 @@ export function computeSpreadPct(bid: number, ask: number): number | null {
   return ((ask - bid) / ask) * 100;
 }
 
-export function selectBestKnockouts(
+export function selectBestKnockoutsForTargets(
   candidates: readonly RawKnockoutCandidate[],
-  bands: readonly VolatilityBand[],
+  targets: readonly BandTarget[],
 ): KnockoutCert[] {
-  const targets = getBandTargetRanges(bands);
   const selected: KnockoutCert[] = [];
 
   for (const target of targets) {
@@ -147,12 +176,30 @@ export function selectBestKnockouts(
   return selected;
 }
 
+export function selectBestKnockouts(
+  candidates: readonly RawKnockoutCandidate[],
+  bands: readonly VolatilityBand[],
+): KnockoutCert[] {
+  return selectBestKnockoutsForTargets(candidates, getBandTargetRanges(bands));
+}
+
 export function isKnockoutsFresh(
   cached: CachedKnockouts | null,
   asOf: string,
   nowMs: number,
 ): boolean {
   if (!cached || cached.asOf !== asOf) return false;
+  const age = nowMs - cached.fetchedAt;
+  return age >= 0 && age < KO_CACHE_TTL_MS;
+}
+
+export function isSolvedKnockoutsFresh(
+  cached: CachedSolvedKnockouts | null,
+  asOf: string,
+  paramsKey: string,
+  nowMs: number,
+): boolean {
+  if (!cached || cached.asOf !== asOf || cached.paramsKey !== paramsKey) return false;
   const age = nowMs - cached.fetchedAt;
   return age >= 0 && age < KO_CACHE_TTL_MS;
 }

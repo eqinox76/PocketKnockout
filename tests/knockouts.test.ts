@@ -4,7 +4,9 @@ import {
   computeSpreadPct,
   filterKnockoutBands,
   getBandTargetRanges,
+  getSolvedBarrierTargetRanges,
   isKnockoutsFresh,
+  isSolvedKnockoutsFresh,
   KO_CACHE_TTL_MS,
   parseGermanNumber,
   parseHsbcUidlResponse,
@@ -12,9 +14,15 @@ import {
   parseUbsListResponse,
   parseVontobelSearchResponse,
   selectBestKnockouts,
+  selectBestKnockoutsForTargets,
   type RawKnockoutCandidate,
 } from '../src/data/knockoutLogic.ts';
-import type { CachedKnockouts, VolatilityBand } from '../src/types.ts';
+import type {
+  CachedKnockouts,
+  CachedSolvedKnockouts,
+  SolvedBarrier,
+  VolatilityBand,
+} from '../src/types.ts';
 
 const SAMPLE_BANDS: readonly VolatilityBand[] = [
   {
@@ -372,4 +380,73 @@ test('parseVontobelSearchResponse handles Open-End Turbo (5) and Mini-Future (2)
     bid: 9.35,
     ask: 9.36,
   });
+});
+
+test('getSolvedBarrierTargetRanges, selectBestKnockoutsForTargets, and isSolvedKnockoutsFresh work accurately', () => {
+  const barriers: SolvedBarrier[] = [
+    {
+      key: '1m',
+      label: '1M',
+      horizonDays: 21,
+      direction: 'long',
+      sigma: 0.18,
+      targetP: 0.05,
+      financingRate: 0.045,
+      barrier: 5500,
+      barrierPct: -7.1,
+      terminalBarrier: 5520,
+    },
+    {
+      key: '1q',
+      label: '1Q',
+      horizonDays: 63,
+      direction: 'short',
+      sigma: 0.2,
+      targetP: 0.02,
+      financingRate: 0.045,
+      barrier: 6600,
+      barrierPct: 11.5,
+      terminalBarrier: 6526,
+    },
+  ];
+
+  const targets = getSolvedBarrierTargetRanges(barriers);
+  assert.equal(targets.length, 2);
+  assert.deepEqual(targets[0], {
+    bandKey: '1m',
+    direction: 'long',
+    boundary: 5500,
+    minBarrier: 5445,
+    maxBarrier: 5500,
+  });
+  assert.deepEqual(targets[1], {
+    bandKey: '1q',
+    direction: 'short',
+    boundary: 6600,
+    minBarrier: 6600,
+    maxBarrier: 6666,
+  });
+
+  const candidates: RawKnockoutCandidate[] = [
+    { isin: 'DE0000000101', issuer: 'HSBC', direction: 'long', koBarrier: 5490, leverage: 12, bid: 4.9, ask: 5.0 },
+    { isin: 'DE0000000102', issuer: 'UBS', direction: 'long', koBarrier: 5460, leverage: 11, bid: 4.99, ask: 5.0 },
+    { isin: 'DE0000000103', issuer: 'SG', direction: 'short', koBarrier: 6620, leverage: 9, bid: 7.98, ask: 8.0 },
+  ];
+  const selected = selectBestKnockoutsForTargets(candidates, targets);
+  assert.equal(selected.length, 2);
+  assert.equal(selected[0].isin, 'DE0000000102');
+  assert.equal(selected[1].isin, 'DE0000000103');
+
+  const now = 1_766_130_000_000;
+  const cached: CachedSolvedKnockouts = {
+    asOf: '2026-12-18',
+    paramsKey: 'long:1m:5500',
+    fetchedAt: now - 1000,
+    certs: selected,
+  };
+  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5500', now), true);
+  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5400', now), false);
+  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-19', 'long:1m:5500', now), false);
+  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5500', now + KO_CACHE_TTL_MS), false);
+  assert.equal(isSolvedKnockoutsFresh(null, '2026-12-18', 'long:1m:5500', now), false);
 });

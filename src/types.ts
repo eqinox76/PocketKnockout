@@ -84,3 +84,73 @@ export interface CachedFan {
   blockSize: number;
   points: FanPoint[];
 }
+
+export type BarrierHorizonKey = '1m' | '1q';
+
+export type VolRegimeState = 'calm' | 'rising' | 'spike';
+
+export type GateBlockReason = 'vol_spike' | 'weak_trend' | 'counter_trend';
+
+export type DirectionGateStatus = 'go' | 'tight' | 'blocked';
+
+export interface DirectionGate {
+  direction: Direction;
+  status: DirectionGateStatus;
+  targetP: number | null;
+  reason: GateBlockReason | null;
+}
+
+export type RegimeVerdict =
+  | 'go-long'
+  | 'tight-long'
+  | 'go-short'
+  | 'tight-short'
+  | 'no-go-vol'
+  | 'no-go-trend';
+
+export interface RegimeGate {
+  asOf: string;
+  yzVol1m: number;
+  yzVol1q: number;
+  yzVol1y: number;
+  volRatio: number;
+  volState: VolRegimeState;
+  tsmom: number;
+  trendDirection: Direction | null;
+  autoTargetP: number | null;
+  verdict: RegimeVerdict;
+  short: DirectionGate;
+  long: DirectionGate;
+}
+
+export interface SolvedBarrier {
+  key: BarrierHorizonKey;
+  label: '1M' | '1Q';
+  horizonDays: 21 | 63;
+  direction: Direction;
+  sigma: number;
+  targetP: number;
+  financingRate: number;
+  barrier: number;
+  barrierPct: number;
+  terminalBarrier: number;
+}
+
+export type TargetPMode = 'auto' | 0.05 | 0.02 | 0.01;
+
+export type FinancingRatePreset = 0 | 0.045 | 0.07;
+
+export type ChartOverlayMode = 'both' | 'm1' | 'sigma';
+
+export interface SolverSettings {
+  targetPMode: TargetPMode;
+  financingRate: FinancingRatePreset;
+  chartOverlay: ChartOverlayMode;
+}
+
+export interface CachedSolvedKnockouts {
+  asOf: string;
+  paramsKey: string;
+  fetchedAt: number;
+  certs: KnockoutCert[];
+}

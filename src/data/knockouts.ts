@@ -1,5 +1,11 @@
 import { CapacitorHttp } from '@capacitor/core';
-import type { CachedKnockouts, Direction, SymbolDef, VolatilityBand } from '../types';
+import type {
+  CachedKnockouts,
+  Direction,
+  KnockoutCert,
+  SymbolDef,
+  VolatilityBand,
+} from '../types';
 import {
   computeSpreadPct,
   getBandTargetRanges,
@@ -8,7 +14,7 @@ import {
   parseSgSearchResponse,
   parseUbsListResponse,
   parseVontobelSearchResponse,
-  selectBestKnockouts,
+  selectBestKnockoutsForTargets,
   type BandTarget,
   type RawKnockoutCandidate,
   type UbsPendingPush,
@@ -408,15 +414,11 @@ async function fetchUbsForTargets(
   return out;
 }
 
-export async function fetchKnockoutsForBands(
+export async function fetchKnockoutsForTargets(
   symbolDef: SymbolDef,
-  bands: readonly VolatilityBand[],
-  asOf: string,
-): Promise<CachedKnockouts> {
-  const targets = getBandTargetRanges(bands);
-  if (targets.length === 0) {
-    return { asOf, fetchedAt: Date.now(), certs: [] };
-  }
+  targets: readonly BandTarget[],
+): Promise<KnockoutCert[]> {
+  if (targets.length === 0) return [];
 
   const results = await Promise.allSettled([
     fetchHsbcForTargets(symbolDef, targets),
@@ -442,9 +444,19 @@ export async function fetchKnockoutsForBands(
     throw firstError instanceof Error ? firstError : new Error('Failed to fetch KO certificates');
   }
 
+  return selectBestKnockoutsForTargets(allCandidates, targets);
+}
+
+export async function fetchKnockoutsForBands(
+  symbolDef: SymbolDef,
+  bands: readonly VolatilityBand[],
+  asOf: string,
+): Promise<CachedKnockouts> {
+  const targets = getBandTargetRanges(bands);
+  const certs = await fetchKnockoutsForTargets(symbolDef, targets);
   return {
     asOf,
     fetchedAt: Date.now(),
-    certs: selectBestKnockouts(allCandidates, bands),
+    certs,
   };
 }

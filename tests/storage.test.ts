@@ -2,17 +2,27 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getSpotStats, SYMBOL_BY_ID, SYMBOLS } from '../src/data/symbols.ts';
 import {
+  DEFAULT_SOLVER_SETTINGS,
   loadAllCachedEod,
   loadCachedEod,
   loadCachedFan,
   loadCachedKnockouts,
+  loadCachedSolvedKnockouts,
   loadHistory,
+  loadSolverSettings,
   recordHistory,
   saveCachedEod,
   saveCachedFan,
   saveCachedKnockouts,
+  saveCachedSolvedKnockouts,
+  saveSolverSettings,
 } from '../src/storage.ts';
-import type { CachedEod, CachedFan, CachedKnockouts } from '../src/types.ts';
+import type {
+  CachedEod,
+  CachedFan,
+  CachedKnockouts,
+  CachedSolvedKnockouts,
+} from '../src/types.ts';
 
 function withMockLocalStorage(run: (store: Map<string, string>) => void): void {
   const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -222,5 +232,72 @@ test('knockout storage persists, reloads, and rejects invalid certificates', () 
       }),
     );
     assert.equal(loadCachedKnockouts('DAX'), null);
+  });
+});
+
+test('solver settings persist, reload, and fall back safely on invalid values', () => {
+  withMockLocalStorage((store) => {
+    assert.deepEqual(loadSolverSettings(), DEFAULT_SOLVER_SETTINGS);
+
+    const custom = {
+      targetPMode: 0.02 as const,
+      financingRate: 0.07 as const,
+      chartOverlay: 'm1' as const,
+    };
+    saveSolverSettings(custom);
+    assert.deepEqual(loadSolverSettings(), custom);
+
+    store.set(
+      'pk.solver.v1',
+      JSON.stringify({
+        targetPMode: 0.99,
+        financingRate: 0.07,
+        chartOverlay: 'invalid',
+      }),
+    );
+    assert.deepEqual(loadSolverSettings(), {
+      targetPMode: DEFAULT_SOLVER_SETTINGS.targetPMode,
+      financingRate: 0.07,
+      chartOverlay: DEFAULT_SOLVER_SETTINGS.chartOverlay,
+    });
+
+    store.set('pk.solver.v1', '{broken');
+    assert.deepEqual(loadSolverSettings(), DEFAULT_SOLVER_SETTINGS);
+  });
+});
+
+test('solved knockout storage persists, reloads, and rejects invalid records', () => {
+  withMockLocalStorage((store) => {
+    const sample: CachedSolvedKnockouts = {
+      asOf: '2026-12-18',
+      paramsKey: 'long:1m:22000',
+      fetchedAt: 1_766_130_000_000,
+      certs: [
+        {
+          isin: 'DE000VJ70064',
+          issuer: 'VON',
+          bandKey: '1m',
+          direction: 'long',
+          leverage: 7.31,
+          koBarrier: 21950,
+          bid: 34.73,
+          ask: 34.74,
+          spreadPct: 0.028785,
+        },
+      ],
+    };
+
+    saveCachedSolvedKnockouts('DAX', sample);
+    assert.deepEqual(loadCachedSolvedKnockouts('DAX'), sample);
+    assert.equal(loadCachedSolvedKnockouts('SPX'), null);
+
+    store.set(
+      'pk.m1ko.v1.DAX',
+      JSON.stringify({
+        ...sample,
+        paramsKey: 123,
+      }),
+    );
+    assert.equal(loadCachedSolvedKnockouts('DAX'), null);
   });
 });
