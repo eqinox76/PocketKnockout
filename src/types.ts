@@ -87,40 +87,32 @@ export interface CachedFan {
 
 export type BarrierHorizonKey = '1m' | '1q';
 
-export type VolRegimeState = 'calm' | 'rising' | 'spike';
+export type StretchState = 'low' | 'mid' | 'high';
 
-export type GateBlockReason = 'vol_spike' | 'weak_trend' | 'counter_trend';
+export type VolState = 'calm' | 'easing' | 'rising' | 'spike';
 
-export type DirectionGateStatus = 'go' | 'tight' | 'blocked';
+export type DirectionBias = 'fav' | 'neut' | 'trim';
 
-export interface DirectionGate {
-  direction: Direction;
-  status: DirectionGateStatus;
-  targetP: number | null;
-  reason: GateBlockReason | null;
-}
-
-export type RegimeVerdict =
-  | 'go-long'
-  | 'tight-long'
-  | 'go-short'
-  | 'tight-short'
-  | 'no-go-vol'
-  | 'no-go-trend';
-
-export interface RegimeGate {
+export interface MarketContext {
   asOf: string;
+  yzVol5d: number;
   yzVol1m: number;
   yzVol1q: number;
   yzVol1y: number;
-  volRatio: number;
-  volState: VolRegimeState;
-  tsmom: number;
-  trendDirection: Direction | null;
-  autoTargetP: number | null;
-  verdict: RegimeVerdict;
-  short: DirectionGate;
-  long: DirectionGate;
+  volAccel: number;
+  volPct1y: number;
+  volState: VolState;
+  downUpRatio: number;
+  gapShare: number;
+  z20: number;
+  z50: number;
+  dd63Pct: number;
+  stretchState: StretchState;
+  sma200: number | null;
+  sma200Pct: number | null;
+  autoTargetP: 0.05 | 0.02 | 0.01;
+  shortBias: DirectionBias;
+  longBias: DirectionBias;
 }
 
 export interface SolvedBarrier {

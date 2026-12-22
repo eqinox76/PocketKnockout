@@ -4,10 +4,12 @@ import {
   aggregateWeeklyCandles,
   buildTimeline,
   calendarSpanDays,
+  computeSmaSeries,
   logicalSpanDays,
   mapLogicalRange,
   nextResolutionForSpan,
   pickInitialResolution,
+  sampleWeeklyLinePoints,
   zoomLogicalRange,
 } from '../src/data/candles.ts';
 import type { Candle } from '../src/types.ts';
@@ -161,4 +163,25 @@ test('zoomLogicalRange zooms exponentially around the anchor and clamps span and
 
   const clampedRight = zoomLogicalRange(initial, 1.5, -80, opts);
   assert.ok(Math.abs(clampedRight.to - initial.to) < 1e-9);
+});
+
+test('computeSmaSeries and sampleWeeklyLinePoints align with ISO week timestamps', () => {
+  const daily: Candle[] = [
+    { time: '2026-12-07', open: 10, high: 10, low: 10, close: 10 },
+    { time: '2026-12-08', open: 20, high: 20, low: 20, close: 20 },
+    { time: '2026-12-09', open: 30, high: 30, low: 30, close: 30 },
+    { time: '2026-12-14', open: 40, high: 40, low: 40, close: 40 },
+    { time: '2026-12-15', open: 50, high: 50, low: 50, close: 50 },
+  ];
+  assert.deepEqual(computeSmaSeries(daily, 6), []);
+  const sma = computeSmaSeries(daily, 3);
+  assert.deepEqual(sma, [
+    { time: '2026-12-09', value: 20 },
+    { time: '2026-12-14', value: 30 },
+    { time: '2026-12-15', value: 40 },
+  ]);
+  assert.deepEqual(sampleWeeklyLinePoints(sma), [
+    { time: '2026-12-09', value: 20 },
+    { time: '2026-12-14', value: 40 },
+  ]);
 });

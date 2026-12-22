@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeKnockoutProbability,
-  computeRegimeGate,
+  computeMarketContext,
   computeYangZhangVol,
   normalCdf,
   resolveEffectiveTargetP,
@@ -299,61 +299,117 @@ test('solveKnockoutBarrier inverts computeKnockoutProbability accurately across 
   assert.ok(shortFin7 > shortFin0);
 });
 
-test('computeRegimeGate classifies calm/rising/spike vol and trend directions symmetrically', () => {
+test('computeMarketContext classifies stretch, vol state, tail risk, and biases', () => {
   // Too few candles
-  assert.equal(computeRegimeGate(makeRegimeCandles(100, 0.001, 0.008, 1)), null);
+  assert.equal(computeMarketContext(makeRegimeCandles(50, 0.001, 0.008, 1)), null);
 
-  // Calm uptrend
-  const calmUp = computeRegimeGate(makeRegimeCandles(280, 0.0015, 0.008, 1.0))!;
-  assert.equal(calmUp.verdict, 'go-long');
-  assert.equal(calmUp.autoTargetP, 0.05);
-  assert.deepEqual(calmUp.long, {
-    direction: 'long',
-    status: 'go',
-    targetP: 0.05,
-    reason: null,
-  });
-  assert.deepEqual(calmUp.short, {
-    direction: 'short',
-    status: 'blocked',
-    targetP: null,
-    reason: 'counter_trend',
-  });
+  // Calm baseline market (mid stretch, constant vol, sma200 available)
+  const calm = computeMarketContext(makeRegimeCandles(280, 0, 0.008, 1.0))!;
+  assert.equal(calm.stretchState, 'mid');
+  assert.ok(calm.sma200 !== null && calm.sma200Pct !== null);
+  assert.ok(calm.gapShare >= 0 && calm.gapShare <= 1);
+  assert.ok(Number.isFinite(calm.downUpRatio) && calm.downUpRatio > 0);
+  assert.ok(calm.dd63Pct <= 0);
+  assert.equal(calm.volState, 'calm');
+  assert.equal(calm.autoTargetP, 0.05);
 
-  // Rising-vol uptrend (1.10 < ratio <= 1.25)
-  const risingUp = computeRegimeGate(makeRegimeCandles(280, 0.0015, 0.008, 1.18))!;
-  assert.equal(risingUp.volState, 'rising');
-  assert.equal(risingUp.verdict, 'tight-long');
-  assert.equal(risingUp.autoTargetP, 0.02);
-  assert.equal(risingUp.long.status, 'tight');
-  assert.equal(risingUp.long.targetP, 0.02);
+  // Stretched high after sharp rally (low vol, then strong up move over last 15 days)
+  const highCandles = makeRegimeCandles(280, 0, 0.006, 1.0);
+  let lastClose = highCandles[highCandles.length - 16].close;
+  for (let i = highCandles.length - 15; i < highCandles.length; i += 1) {
+    const open = lastClose;
+    const close = open * Math.exp(0.015);
+    highCandles[i] = {
+      time: highCandles[i].time,
+      open,
+      high: close * 1.002,
+      low: open * 0.998,
+      close,
+    };
+    lastClose = close;
+  }
+  const highCtx = computeMarketContext(highCandles)!;
+  assert.equal(highCtx.stretchState, 'high');
+  assert.ok(highCtx.z20 >= 1.25);
+  assert.equal(highCtx.longBias, 'trim');
 
-  // Calm downtrend
-  const calmDown = computeRegimeGate(makeRegimeCandles(280, -0.0015, 0.008, 1.0))!;
-  assert.equal(calmDown.verdict, 'go-short');
-  assert.equal(calmDown.short.status, 'go');
-  assert.equal(calmDown.long.reason, 'counter_trend');
+  // Stretched low after selloff, calm/easing vol -> long fav, short trim
+  const lowCandles = makeRegimeCandles(280, 0, 0.006, 1.0);
+  lastClose = lowCandles[lowCandles.length - 16].close;
+  for (let i = lowCandles.length - 15; i < lowCandles.length; i += 1) {
+    const open = lastClose;
+    const close = open * Math.exp(-0.015);
+    lowCandles[i] = {
+      time: lowCandles[i].time,
+      open,
+      high: open * 1.002,
+      low: close * 0.998,
+      close,
+    };
+    lastClose = close;
+  }
+  const lowCtx = computeMarketContext(lowCandles)!;
+  assert.equal(lowCtx.stretchState, 'low');
+  assert.ok(lowCtx.z20 <= -1.25);
+  assert.ok(lowCtx.dd63Pct < 0);
+  assert.equal(lowCtx.shortBias, 'trim');
 
-  // Vol spike (> 1.25)
-  const spike = computeRegimeGate(makeRegimeCandles(280, 0.0015, 0.008, 1.5))!;
-  assert.equal(spike.verdict, 'no-go-vol');
-  assert.equal(spike.autoTargetP, null);
-  assert.equal(spike.long.reason, 'vol_spike');
-  assert.equal(spike.short.reason, 'vol_spike');
+  // Active vol spike: high 21d vol percentile AND expanding 5d > 21d vol
+  const spikeCandles = makeRegimeCandles(280, 0, 0.006, 1.0);
+  for (let i = spikeCandles.length - 20; i < spikeCandles.length; i += 1) {
+    const sign = i % 2 === 0 ? 1 : -1;
+    const prev = spikeCandles[i - 1].close;
+    const amp = i >= spikeCandles.length - 5 ? 0.035 : 0.018;
+    const close = prev * Math.exp(sign * amp);
+    spikeCandles[i] = {
+      time: spikeCandles[i].time,
+      open: prev,
+      high: Math.max(prev, close) * 1.005,
+      low: Math.min(prev, close) * 0.995,
+      close,
+    };
+  }
+  const spikeCtx = computeMarketContext(spikeCandles)!;
+  assert.equal(spikeCtx.volState, 'spike');
+  assert.equal(spikeCtx.autoTargetP, 0.01);
+  assert.equal(spikeCtx.longBias, 'trim');
 
-  // Weak/flat trend (|tsmom| <= 0.25)
-  const flatTrend = computeRegimeGate(makeRegimeCandles(280, 0, 0.008, 1.0))!;
-  assert.equal(flatTrend.verdict, 'no-go-trend');
-  assert.equal(flatTrend.long.reason, 'weak_trend');
-  assert.equal(flatTrend.short.reason, 'weak_trend');
+  // Elevated vol that is rolling over (5d calm after big 21d move) -> easing
+  const easingCandles = makeRegimeCandles(280, 0, 0.006, 1.0);
+  for (let i = easingCandles.length - 21; i < easingCandles.length - 5; i += 1) {
+    const sign = i % 2 === 0 ? 1 : -1;
+    const prev = easingCandles[i - 1].close;
+    const close = prev * Math.exp(sign * 0.025);
+    easingCandles[i] = {
+      time: easingCandles[i].time,
+      open: prev,
+      high: Math.max(prev, close) * 1.004,
+      low: Math.min(prev, close) * 0.996,
+      close,
+    };
+  }
+  for (let i = easingCandles.length - 5; i < easingCandles.length; i += 1) {
+    const prev = easingCandles[i - 1].close;
+    const close = prev * Math.exp(i % 2 === 0 ? 0.002 : -0.002);
+    easingCandles[i] = {
+      time: easingCandles[i].time,
+      open: prev,
+      high: Math.max(prev, close) * 1.001,
+      low: Math.min(prev, close) * 0.999,
+      close,
+    };
+  }
+  const easingCtx = computeMarketContext(easingCandles)!;
+  assert.equal(easingCtx.volState, 'easing');
+  assert.equal(easingCtx.autoTargetP, 0.02);
+  assert.equal(easingCtx.shortBias, 'trim');
 
   // resolveEffectiveTargetP and solveDirectionBarriers
-  assert.equal(resolveEffectiveTargetP(calmUp, 'short', 'auto', false), null);
-  assert.equal(resolveEffectiveTargetP(calmUp, 'short', 'auto', true), 0.05);
-  assert.equal(resolveEffectiveTargetP(spike, 'long', 'auto', true), 0.02);
-  assert.equal(resolveEffectiveTargetP(calmUp, 'long', 0.01, false), 0.01);
+  assert.equal(resolveEffectiveTargetP(calm, 'auto'), 0.05);
+  assert.equal(resolveEffectiveTargetP(spikeCtx, 'auto'), 0.01);
+  assert.equal(resolveEffectiveTargetP(calm, 0.02), 0.02);
 
-  const solvedLong = solveDirectionBarriers(1000, calmUp, 'long', 0.05, 0.045);
+  const solvedLong = solveDirectionBarriers(1000, calm, 'long', 0.05, 0.045);
   assert.equal(solvedLong.length, 2);
   assert.equal(solvedLong[0].key, '1m');
   assert.equal(solvedLong[1].key, '1q');

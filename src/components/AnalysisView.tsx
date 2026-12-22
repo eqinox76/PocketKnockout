@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   computeKnockoutProbability,
-  computeRegimeGate,
+  computeMarketContext,
   resolveEffectiveTargetP,
   solveDirectionBarriers,
 } from '../data/barrierSolver';
@@ -34,15 +34,16 @@ import type {
   CachedSolvedKnockouts,
   ChartOverlayMode,
   Direction,
-  DirectionGate,
+  DirectionBias,
   FinancingRatePreset,
   KnockoutCert,
-  RegimeGate,
   SolvedBarrier,
   SolverSettings,
+  StretchState,
   SymbolDef,
   TargetPMode,
   VolatilityBand,
+  VolState,
 } from '../types';
 import { BAND_COLORS, Chart } from './Chart';
 
@@ -84,31 +85,33 @@ function formatSignedNumber(value: number, decimals = 2): string {
   return `${clean > 0 ? '+' : ''}${clean.toFixed(decimals)}`;
 }
 
-function verdictMeta(gate: RegimeGate): { label: string; toneClass: string } {
-  switch (gate.verdict) {
-    case 'go-long':
-      return { label: 'GO LONG', toneClass: 'gate-pill--long' };
-    case 'tight-long':
-      return { label: 'TIGHT LONG', toneClass: 'gate-pill--warn' };
-    case 'go-short':
-      return { label: 'GO SHORT', toneClass: 'gate-pill--short' };
-    case 'tight-short':
-      return { label: 'TIGHT SHORT', toneClass: 'gate-pill--warn' };
-    case 'no-go-vol':
-      return { label: 'NO-GO · VOL', toneClass: 'gate-pill--vol' };
-    case 'no-go-trend':
-      return { label: 'NO-GO', toneClass: 'gate-pill--muted' };
-  }
-}
+const STRETCH_META: Record<StretchState, { label: string; toneClass: string }> = {
+  low: { label: 'LOW', toneClass: 'gate-pill--long' },
+  mid: { label: 'MID', toneClass: 'gate-pill--muted' },
+  high: { label: 'HIGH', toneClass: 'gate-pill--short' },
+};
 
-function formatBlockReason(gate: RegimeGate, dirGate: DirectionGate): string {
-  if (dirGate.reason === 'vol_spike') {
-    return `Vol spike ${gate.volRatio.toFixed(2)}x > 1.25`;
+const VOL_STATE_LABELS: Record<VolState, string> = {
+  calm: 'CALM',
+  easing: 'EASING',
+  rising: 'RISING',
+  spike: 'SPIKE',
+};
+
+function biasBadgeMeta(
+  bias: DirectionBias,
+  direction: Direction,
+): { label: string; toneClass: string } {
+  if (bias === 'fav') {
+    return {
+      label: 'FAV',
+      toneClass: direction === 'long' ? 'ko-col-badge--long' : 'ko-col-badge--short',
+    };
   }
-  if (dirGate.reason === 'weak_trend') {
-    return `Weak trend (${formatSignedNumber(gate.tsmom)})`;
+  if (bias === 'trim') {
+    return { label: 'TRIM', toneClass: 'ko-col-badge--warn' };
   }
-  return `Counter-trend · TSMOM ${formatSignedNumber(gate.tsmom)}`;
+  return { label: 'NEUT', toneClass: 'ko-col-badge--muted' };
 }
 
 export function AnalysisView({
@@ -137,10 +140,6 @@ export function AnalysisView({
   const [solverSettings, setSolverSettings] = useState<SolverSettings>(() =>
     loadSolverSettings(),
   );
-  const [overrideDirs, setOverrideDirs] = useState<{ short: boolean; long: boolean }>({
-    short: false,
-    long: false,
-  });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedIsin, setCopiedIsin] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -185,38 +184,28 @@ export function AnalysisView({
   const stats = useMemo(() => getSpotStats(candles), [candles]);
   const bands = useMemo(() => computeVolatilityBands(candles), [candles]);
   const koBands = useMemo(() => filterKnockoutBands(bands), [bands]);
-  const regimeGate = useMemo(() => computeRegimeGate(candles), [candles]);
+  const marketCtx = useMemo(() => computeMarketContext(candles), [candles]);
 
   const solvedBarriers = useMemo<SolvedBarrier[]>(() => {
-    if (!stats || !regimeGate) return [];
-    const list: SolvedBarrier[] = [];
-    for (const direction of ['short', 'long'] as const) {
-      const effectiveP = resolveEffectiveTargetP(
-        regimeGate,
-        direction,
-        solverSettings.targetPMode,
-        overrideDirs[direction],
-      );
-      if (effectiveP !== null) {
-        list.push(
-          ...solveDirectionBarriers(
-            stats.spot,
-            regimeGate,
-            direction,
-            effectiveP,
-            solverSettings.financingRate,
-          ),
-        );
-      }
-    }
-    return list;
-  }, [
-    stats?.spot,
-    regimeGate,
-    solverSettings.targetPMode,
-    solverSettings.financingRate,
-    overrideDirs,
-  ]);
+    if (!stats || !marketCtx) return [];
+    const effectiveP = resolveEffectiveTargetP(marketCtx, solverSettings.targetPMode);
+    return [
+      ...solveDirectionBarriers(
+        stats.spot,
+        marketCtx,
+        'short',
+        effectiveP,
+        solverSettings.financingRate,
+      ),
+      ...solveDirectionBarriers(
+        stats.spot,
+        marketCtx,
+        'long',
+        effectiveP,
+        solverSettings.financingRate,
+      ),
+    ];
+  }, [stats?.spot, marketCtx, solverSettings.targetPMode, solverSettings.financingRate]);
 
   const m1ParamsKey = useMemo(
     () =>
@@ -434,17 +423,13 @@ export function AnalysisView({
     );
   }
 
-  function renderSolvedSlot(
-    barrier: SolvedBarrier,
-    spot: number,
-    isOverride: boolean,
-  ) {
+  function renderSolvedSlot(barrier: SolvedBarrier, spot: number) {
     const cert = m1CertsBySlot.get(`${barrier.direction}:${barrier.key}`);
     if (!cert) {
       return (
         <div
           key={`m1:${barrier.direction}:${barrier.key}`}
-          class={`ko-card ko-card--empty ${isOverride ? 'ko-card--override' : ''}`}
+          class="ko-card ko-card--empty"
         >
           <span class="ko-band-tag">
             <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[barrier.key] }} />
@@ -467,14 +452,13 @@ export function AnalysisView({
       }) * 100;
     const isCopied = copiedIsin === cert.isin;
     const dirClass = cert.direction === 'long' ? 'ko-card--long' : 'ko-card--short';
-    const overrideClass = isOverride ? 'ko-card--override' : '';
     const copiedClass = isCopied ? 'ko-card--copied' : '';
 
     return (
       <button
         key={`m1:${cert.isin}:${barrier.key}`}
         type="button"
-        class={`ko-card ${dirClass} ${overrideClass} ${copiedClass}`}
+        class={`ko-card ${dirClass} ${copiedClass}`}
         onClick={() => void handleCopyIsin(cert.isin)}
       >
         <div class="ko-card-row">
@@ -504,60 +488,18 @@ export function AnalysisView({
   }
 
   function renderColumnHeaderBadge(direction: Direction) {
-    if (!regimeGate) return null;
-    const dirGate = direction === 'long' ? regimeGate.long : regimeGate.short;
-    const activeBarriers = barriersByDir[direction];
-    if (dirGate.status === 'blocked') {
-      if (overrideDirs[direction]) {
-        return <span class="ko-col-badge ko-col-badge--warn">OVERRIDE</span>;
-      }
-      return <span class="ko-col-badge ko-col-badge--muted">NO-GO</span>;
-    }
-    const pPct = activeBarriers[0]
-      ? Math.round(activeBarriers[0].targetP * 100)
-      : dirGate.targetP !== null
-        ? Math.round(dirGate.targetP * 100)
-        : 0;
-    const toneClass =
-      dirGate.status === 'tight'
-        ? 'ko-col-badge--warn'
-        : direction === 'long'
-          ? 'ko-col-badge--long'
-          : 'ko-col-badge--short';
-    return (
-      <span class={`ko-col-badge ${toneClass} num`}>
-        {dirGate.status === 'tight' ? 'TIGHT' : 'GO'} · {pPct}%
-      </span>
-    );
+    if (!marketCtx) return null;
+    const bias = direction === 'long' ? marketCtx.longBias : marketCtx.shortBias;
+    const meta = biasBadgeMeta(bias, direction);
+    return <span class={`ko-col-badge ${meta.toneClass} num`}>{meta.label}</span>;
   }
 
   function renderM1ColumnSection(direction: Direction, spot: number) {
-    if (!regimeGate) {
-      return <div class="ko-gate-blocked">Need 6M EOD for gate</div>;
+    if (!marketCtx) {
+      return <div class="ko-gate-blocked">Need 3M EOD for model</div>;
     }
 
-    const dirGate = direction === 'long' ? regimeGate.long : regimeGate.short;
-    const isBlocked = dirGate.status === 'blocked';
-    const isOverride = isBlocked && overrideDirs[direction];
-
-    if (isBlocked && !isOverride) {
-      return (
-        <div class="ko-gate-blocked">
-          <span class="ko-gate-reason">{formatBlockReason(regimeGate, dirGate)}</span>
-          <button
-            type="button"
-            class="ko-override-btn"
-            onClick={() => setOverrideDirs((prev) => ({ ...prev, [direction]: true }))}
-          >
-            Show anyway
-          </button>
-        </div>
-      );
-    }
-
-    return barriersByDir[direction].map((barrier) =>
-      renderSolvedSlot(barrier, spot, isOverride),
-    );
+    return barriersByDir[direction].map((barrier) => renderSolvedSlot(barrier, spot));
   }
 
   const subtitle = isLoading
@@ -569,8 +511,8 @@ export function AnalysisView({
   const activeTargetP =
     solverSettings.targetPMode !== 'auto'
       ? `${Math.round(solverSettings.targetPMode * 100)}%`
-      : regimeGate?.autoTargetP !== null && regimeGate?.autoTargetP !== undefined
-        ? `${Math.round(regimeGate.autoTargetP * 100)}%`
+      : marketCtx
+        ? `${Math.round(marketCtx.autoTargetP * 100)}%`
         : '—';
 
   const statusText = m1Loading
@@ -666,7 +608,7 @@ export function AnalysisView({
       <section class="analysis-ko-pane">
         {stats ? (
           <>
-            {regimeGate && (
+            {marketCtx && (
               <div class="gate-wrap">
                 <button
                   type="button"
@@ -674,12 +616,15 @@ export function AnalysisView({
                   aria-expanded={drawerOpen}
                   onClick={() => setDrawerOpen((open) => !open)}
                 >
-                  <span class={`gate-pill ${verdictMeta(regimeGate).toneClass}`}>
-                    {verdictMeta(regimeGate).label}
+                  <span class={`gate-pill ${STRETCH_META[marketCtx.stretchState].toneClass}`}>
+                    {STRETCH_META[marketCtx.stretchState].label}
                   </span>
                   <span class="gate-metrics num">
-                    <span>TSMOM {formatSignedNumber(regimeGate.tsmom)}</span>
-                    <span>Vol {regimeGate.volRatio.toFixed(2)}x</span>
+                    <span>z {formatSignedNumber(marketCtx.z20, 1)}</span>
+                    <span>{VOL_STATE_LABELS[marketCtx.volState]}</span>
+                    {marketCtx.sma200Pct !== null && (
+                      <span>200d {formatSignedPct(marketCtx.sma200Pct, 1)}</span>
+                    )}
                     <span>
                       p* {activeTargetP}
                       {solverSettings.targetPMode !== 'auto' ? '·m' : ''}
@@ -693,10 +638,18 @@ export function AnalysisView({
                 {drawerOpen && (
                   <div class="gate-drawer">
                     <div class="gate-diag num">
-                      <span>1M {(regimeGate.yzVol1m * 100).toFixed(1)}%</span>
-                      <span>1Q {(regimeGate.yzVol1q * 100).toFixed(1)}%</span>
-                      <span>1Y {(regimeGate.yzVol1y * 100).toFixed(1)}%</span>
-                      <span>μ=0</span>
+                      <span>z20 {formatSignedNumber(marketCtx.z20)}</span>
+                      <span>z50 {formatSignedNumber(marketCtx.z50)}</span>
+                      <span>DD63 {formatSignedPct(marketCtx.dd63Pct, 1)}</span>
+                      <span>5d/21d {marketCtx.volAccel.toFixed(2)}x</span>
+                    </div>
+                    <div class="gate-diag num">
+                      <span>1M {(marketCtx.yzVol1m * 100).toFixed(1)}%</span>
+                      <span>1Q {(marketCtx.yzVol1q * 100).toFixed(1)}%</span>
+                      <span>1Y {(marketCtx.yzVol1y * 100).toFixed(1)}%</span>
+                      <span>p{Math.round(marketCtx.volPct1y)}</span>
+                      <span>σ-/σ+ {marketCtx.downUpRatio.toFixed(2)}</span>
+                      <span>gap {Math.round(marketCtx.gapShare * 100)}%</span>
                     </div>
                     <div class="gate-control-row">
                       <span class="gate-control-label">p*</span>

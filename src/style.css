@@ -603,39 +603,6 @@ button {
   background: #1c222b;
 }
 
-.regime-pill {
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  border: 1px solid transparent;
-}
-
-.regime-pill--long {
-  color: var(--long);
-  background: rgba(46, 160, 67, 0.14);
-  border-color: rgba(46, 160, 67, 0.35);
-}
-
-.regime-pill--short {
-  color: var(--short);
-  background: rgba(248, 81, 73, 0.14);
-  border-color: rgba(248, 81, 73, 0.35);
-}
-
-.regime-pill--warn {
-  color: var(--warn);
-  background: rgba(210, 153, 34, 0.14);
-  border-color: rgba(210, 153, 34, 0.35);
-}
-
-.regime-pill--wait {
-  color: var(--muted);
-  background: #21262d;
-  border-color: #30363d;
-}
-
 .gate-wrap {
   flex-shrink: 0;
   margin-bottom: 6px;
@@ -687,12 +654,6 @@ button {
   color: var(--warn);
   background: rgba(210, 153, 34, 0.14);
   border-color: rgba(210, 153, 34, 0.45);
-}
-
-.gate-pill--vol {
-  color: var(--short);
-  background: rgba(248, 81, 73, 0.08);
-  border-color: rgba(248, 81, 73, 0.55);
 }
 
 .gate-pill--muted {
@@ -803,11 +764,6 @@ button {
   color: var(--muted);
 }
 
-.ko-card--override {
-  border-color: rgba(210, 153, 34, 0.5);
-  border-style: dashed;
-}
-
 .ko-prob {
   color: var(--text);
   font-weight: 600;
@@ -824,24 +780,6 @@ button {
   gap: 6px;
   font-size: 11px;
   color: var(--muted);
-}
-
-.ko-gate-reason {
-  line-height: 1.25;
-}
-
-.ko-override-btn {
-  padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid #30363d;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.ko-override-btn:active {
-  background: #1c222b;
 }
 
 .ko-section-divider {

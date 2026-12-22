@@ -2,23 +2,27 @@ import type {
   BarrierHorizonKey,
   Candle,
   Direction,
-  DirectionGate,
-  RegimeGate,
-  RegimeVerdict,
+  DirectionBias,
+  MarketContext,
   SolvedBarrier,
+  StretchState,
   TargetPMode,
-  VolRegimeState,
+  VolState,
 } from '../types';
 
 export const TRADING_DAYS_PER_YEAR = 252;
-export const VOL_RATIO_TIGHTEN = 1.1;
-export const VOL_RATIO_CUTOFF = 1.25;
-export const TSMOM_DEADBAND = 0.25;
+export const STRETCH_Z_THRESHOLD = 1.25;
+export const VOL_ACCEL_EXPANDING = 1.05;
+export const VOL_HIGH_PERCENTILE = 80;
 export const CALM_TARGET_P = 0.05;
 export const TIGHT_TARGET_P = 0.02;
+export const SPIKE_TARGET_P = 0.01;
 
-const TSMOM_SHORT_DAYS = 126;
-const TSMOM_LONG_DAYS = 252;
+const MIN_CONTEXT_CANDLES = 64;
+const EMA_SHORT_DAYS = 20;
+const EMA_LONG_DAYS = 50;
+const SMA_REGIME_DAYS = 200;
+const VOL_RANK_WINDOW = 252;
 const BISECTION_ITERATIONS = 40;
 const LONG_MIN_FACTOR = 0.01;
 const LONG_MAX_FACTOR = 0.999;
@@ -79,11 +83,11 @@ function sampleVariance(values: readonly number[]): number {
   return sqDiffSum / (n - 1);
 }
 
-/**
- * Annualized Yang-Zhang volatility estimator on daily OHLC bars.
- */
-export function computeYangZhangVol(candles: readonly Candle[], windowDays: number): number {
-  if (candles.length < 3 || windowDays < 2) return 0;
+function computeYangZhangStats(
+  candles: readonly Candle[],
+  windowDays: number,
+): { vol: number; gapShare: number } {
+  if (candles.length < 3 || windowDays < 2) return { vol: 0, gapShare: 0 };
 
   const pairs: { o: number; u: number; h: number; l: number }[] = [];
   for (let i = 1; i < candles.length; i += 1) {
@@ -107,7 +111,7 @@ export function computeYangZhangVol(candles: readonly Candle[], windowDays: numb
 
   const slice = pairs.slice(-windowDays);
   const n = slice.length;
-  if (n < 2) return 0;
+  if (n < 2) return { vol: 0, gapShare: 0 };
 
   const overnightReturns = new Array<number>(n);
   const openToCloseReturns = new Array<number>(n);
@@ -125,8 +129,19 @@ export function computeYangZhangVol(candles: readonly Candle[], windowDays: numb
   const sigmaRs2 = rsSum / n;
   const k = 0.34 / (1.34 + (n + 1) / (n - 1));
   const dailyVar = Math.max(0, sigmaO2 + k * sigmaC2 + (1 - k) * sigmaRs2);
+  const gapShare = dailyVar > 0 ? Math.min(1, Math.max(0, sigmaO2 / dailyVar)) : 0;
 
-  return Math.sqrt(dailyVar * TRADING_DAYS_PER_YEAR);
+  return {
+    vol: Math.sqrt(dailyVar * TRADING_DAYS_PER_YEAR),
+    gapShare,
+  };
+}
+
+/**
+ * Annualized Yang-Zhang volatility estimator on daily OHLC bars.
+ */
+export function computeYangZhangVol(candles: readonly Candle[], windowDays: number): number {
+  return computeYangZhangStats(candles, windowDays).vol;
 }
 
 /**
@@ -261,123 +276,187 @@ export function solveKnockoutBarrier({
   return hi;
 }
 
-function buildDirectionGate(
-  direction: Direction,
-  trendDirection: Direction | null,
-  volState: VolRegimeState,
-  autoTargetP: number | null,
-): DirectionGate {
-  if (volState === 'spike' || autoTargetP === null) {
-    return { direction, status: 'blocked', targetP: null, reason: 'vol_spike' };
+function computeLastEma(values: readonly number[], period: number): number | null {
+  if (values.length < period || period < 1) return null;
+  let sum = 0;
+  for (let i = 0; i < period; i += 1) {
+    sum += values[i];
   }
-  if (trendDirection === null) {
-    return { direction, status: 'blocked', targetP: null, reason: 'weak_trend' };
+  let ema = sum / period;
+  const alpha = 2 / (period + 1);
+  for (let i = period; i < values.length; i += 1) {
+    ema = values[i] * alpha + ema * (1 - alpha);
   }
-  if (trendDirection !== direction) {
-    return { direction, status: 'blocked', targetP: null, reason: 'counter_trend' };
+  return ema;
+}
+
+function computeVolPercentile1y(logReturns: readonly number[], windowDays = 21): number {
+  const n = logReturns.length;
+  if (n < windowDays) return 50;
+
+  const end = n - windowDays;
+  const start = Math.max(0, end - (VOL_RANK_WINDOW - 1));
+  const series: number[] = [];
+
+  for (let i = start; i <= end; i += 1) {
+    series.push(sampleVariance(logReturns.slice(i, i + windowDays)));
   }
-  return {
-    direction,
-    status: volState === 'calm' ? 'go' : 'tight',
-    targetP: autoTargetP,
-    reason: null,
-  };
+
+  const current = series[series.length - 1];
+  let countLt = 0;
+  let countEq = 0;
+  for (let i = 0; i < series.length; i += 1) {
+    if (series[i] < current) countLt += 1;
+    else if (series[i] === current) countEq += 1;
+  }
+  return ((countLt + 0.5 * countEq) / series.length) * 100;
+}
+
+function computeDownUpRatio(logReturns: readonly number[], windowDays = 21): number {
+  const slice = logReturns.slice(-windowDays);
+  const n = slice.length;
+  if (n === 0) return 1;
+
+  let downSq = 0;
+  let upSq = 0;
+  for (let i = 0; i < n; i += 1) {
+    const r = slice[i];
+    if (r < 0) downSq += r * r;
+    else if (r > 0) upSq += r * r;
+  }
+  if (upSq === 0) return downSq > 0 ? 9.99 : 1;
+  return Math.sqrt(downSq / upSq);
 }
 
 /**
- * Method 3 trend & volatility regime entry gate.
+ * 2-axis EOD & volatility market context (Stretch + Vol/Tail-Risk state).
  */
-export function computeRegimeGate(candles: readonly Candle[]): RegimeGate | null {
-  if (candles.length < TSMOM_SHORT_DAYS + 1) return null;
+export function computeMarketContext(candles: readonly Candle[]): MarketContext | null {
+  if (candles.length < MIN_CONTEXT_CANDLES) return null;
 
   const last = candles[candles.length - 1];
   const spot = last.close;
   if (!isPositiveFinite(spot)) return null;
 
-  const yzVol1m = computeYangZhangVol(candles, 21);
+  const closes: number[] = [];
+  const logReturns: number[] = [];
+  for (let i = 0; i < candles.length; i += 1) {
+    const close = candles[i].close;
+    if (!isPositiveFinite(close)) continue;
+    if (closes.length > 0) {
+      logReturns.push(Math.log(close / closes[closes.length - 1]));
+    }
+    closes.push(close);
+  }
+  if (closes.length < MIN_CONTEXT_CANDLES) return null;
+
+  const yzVol5d = computeYangZhangVol(candles, 5);
+  const { vol: yzVol1m, gapShare } = computeYangZhangStats(candles, 21);
   const yzVol1q = computeYangZhangVol(candles, 63);
   const yzVol1y = computeYangZhangVol(candles, 252);
-  if (!isPositiveFinite(yzVol1y)) return null;
+  if (!isPositiveFinite(yzVol1m) || !isPositiveFinite(yzVol1q)) return null;
 
-  const volRatio = yzVol1m / yzVol1y;
-  const volState: VolRegimeState =
-    volRatio > VOL_RATIO_CUTOFF
+  const volAccel = yzVol5d / yzVol1m;
+  const volPct1y = computeVolPercentile1y(logReturns, 21);
+  const volExpanding = volAccel > VOL_ACCEL_EXPANDING;
+  const volHigh = volPct1y >= VOL_HIGH_PERCENTILE;
+
+  const volState: VolState =
+    volExpanding && volHigh
       ? 'spike'
-      : volRatio > VOL_RATIO_TIGHTEN
+      : volExpanding
         ? 'rising'
-        : 'calm';
-  const autoTargetP =
-    volState === 'calm' ? CALM_TARGET_P : volState === 'rising' ? TIGHT_TARGET_P : null;
+        : volHigh
+          ? 'easing'
+          : 'calm';
 
-  const shortRef = candles[candles.length - 1 - TSMOM_SHORT_DAYS].close;
-  const longLookback =
-    candles.length > TSMOM_LONG_DAYS ? TSMOM_LONG_DAYS : candles.length - 1;
-  const longRef = candles[candles.length - 1 - longLookback].close;
-  if (!isPositiveFinite(shortRef) || !isPositiveFinite(longRef)) return null;
+  const autoTargetP: 0.05 | 0.02 | 0.01 =
+    volState === 'spike'
+      ? SPIKE_TARGET_P
+      : volState === 'calm'
+        ? CALM_TARGET_P
+        : TIGHT_TARGET_P;
 
-  const tsmomShort =
-    Math.log(spot / shortRef) / (yzVol1y * Math.sqrt(TSMOM_SHORT_DAYS / TRADING_DAYS_PER_YEAR));
-  const tsmomLong =
-    Math.log(spot / longRef) / (yzVol1y * Math.sqrt(longLookback / TRADING_DAYS_PER_YEAR));
-  const tsmom = 0.5 * (tsmomShort + tsmomLong);
+  const ema20 = computeLastEma(closes, EMA_SHORT_DAYS);
+  const ema50 = computeLastEma(closes, EMA_LONG_DAYS);
+  if (!ema20 || !ema50 || !isPositiveFinite(ema20) || !isPositiveFinite(ema50)) return null;
 
-  const trendDirection: Direction | null =
-    tsmom > TSMOM_DEADBAND ? 'long' : tsmom < -TSMOM_DEADBAND ? 'short' : null;
+  const sqrtYear = Math.sqrt(TRADING_DAYS_PER_YEAR);
+  const dailyVol21 = yzVol1m / sqrtYear;
+  const dailyVol63 = yzVol1q / sqrtYear;
+  const z20 = Math.log(spot / ema20) / (dailyVol21 * Math.sqrt(EMA_SHORT_DAYS));
+  const z50 = Math.log(spot / ema50) / (dailyVol63 * Math.sqrt(EMA_LONG_DAYS));
 
-  const short = buildDirectionGate('short', trendDirection, volState, autoTargetP);
-  const long = buildDirectionGate('long', trendDirection, volState, autoTargetP);
+  const stretchState: StretchState =
+    z20 <= -STRETCH_Z_THRESHOLD ? 'low' : z20 >= STRETCH_Z_THRESHOLD ? 'high' : 'mid';
 
-  let verdict: RegimeVerdict;
-  if (volState === 'spike') {
-    verdict = 'no-go-vol';
-  } else if (trendDirection === 'long') {
-    verdict = volState === 'calm' ? 'go-long' : 'tight-long';
-  } else if (trendDirection === 'short') {
-    verdict = volState === 'calm' ? 'go-short' : 'tight-short';
-  } else {
-    verdict = 'no-go-trend';
+  const recent63 = closes.slice(-63);
+  let max63 = spot;
+  for (let i = 0; i < recent63.length; i += 1) {
+    if (recent63[i] > max63) max63 = recent63[i];
   }
+  const dd63Pct = ((spot - max63) / max63) * 100;
+
+  let sma200: number | null = null;
+  let sma200Pct: number | null = null;
+  if (closes.length >= SMA_REGIME_DAYS) {
+    let sum = 0;
+    for (let i = closes.length - SMA_REGIME_DAYS; i < closes.length; i += 1) {
+      sum += closes[i];
+    }
+    sma200 = sum / SMA_REGIME_DAYS;
+    sma200Pct = ((spot - sma200) / sma200) * 100;
+  }
+
+  const downUpRatio = computeDownUpRatio(logReturns, 21);
+
+  const longBias: DirectionBias =
+    stretchState === 'high' || volState === 'spike' || volState === 'rising'
+      ? 'trim'
+      : stretchState === 'low'
+        ? 'fav'
+        : 'neut';
+
+  const shortBias: DirectionBias =
+    (stretchState === 'low' && volState !== 'spike') || volState === 'easing'
+      ? 'trim'
+      : stretchState === 'high' && (volState !== 'calm' || (sma200Pct !== null && sma200Pct < 0))
+        ? 'fav'
+        : 'neut';
 
   return {
     asOf: last.time,
+    yzVol5d,
     yzVol1m,
     yzVol1q,
     yzVol1y,
-    volRatio,
+    volAccel,
+    volPct1y,
     volState,
-    tsmom,
-    trendDirection,
+    downUpRatio,
+    gapShare,
+    z20,
+    z50,
+    dd63Pct,
+    stretchState,
+    sma200,
+    sma200Pct,
     autoTargetP,
-    verdict,
-    short,
-    long,
+    shortBias,
+    longBias,
   };
 }
 
 export function resolveEffectiveTargetP(
-  gate: RegimeGate | null,
-  direction: Direction,
+  ctx: MarketContext,
   targetPMode: TargetPMode,
-  allowOverride: boolean,
-): number | null {
-  if (!gate) return null;
-
-  const dirGate = direction === 'long' ? gate.long : gate.short;
-  if (targetPMode !== 'auto') {
-    return dirGate.status !== 'blocked' || allowOverride ? targetPMode : null;
-  }
-  if (dirGate.targetP !== null) {
-    return dirGate.targetP;
-  }
-  if (allowOverride) {
-    return gate.volState === 'calm' ? CALM_TARGET_P : TIGHT_TARGET_P;
-  }
-  return null;
+): number {
+  return targetPMode === 'auto' ? ctx.autoTargetP : targetPMode;
 }
 
 export function solveDirectionBarriers(
   spot: number,
-  gate: RegimeGate,
+  ctx: MarketContext,
   direction: Direction,
   targetP: number,
   financingRate: number,
@@ -386,8 +465,8 @@ export function solveDirectionBarriers(
 
   const sign = direction === 'long' ? 1 : -1;
   return SOLVER_HORIZONS.map((horizon) => {
-    const horizonVol = horizon.key === '1m' ? gate.yzVol1m : gate.yzVol1q;
-    const sigma = Math.max(gate.yzVol1m, horizonVol);
+    const horizonVol = horizon.key === '1m' ? ctx.yzVol1m : ctx.yzVol1q;
+    const sigma = Math.max(ctx.yzVol1m, horizonVol);
     const barrier = solveKnockoutBarrier({
       spot,
       direction,

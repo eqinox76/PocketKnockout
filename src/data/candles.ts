@@ -188,3 +188,64 @@ export function aggregateWeeklyCandles(candles: readonly Candle[]): Candle[] {
 
   return result;
 }
+
+export interface LinePoint {
+  time: string;
+  value: number;
+}
+
+export function computeSmaSeries(candles: readonly Candle[], period = 200): LinePoint[] {
+  if (period < 1 || candles.length < period) return [];
+
+  const result: LinePoint[] = [];
+  let sum = 0;
+  let validCount = 0;
+  const values = new Array<number>(candles.length);
+
+  for (let i = 0; i < candles.length; i += 1) {
+    const close = candles[i].close;
+    values[i] = close;
+    if (Number.isFinite(close) && close > 0) {
+      sum += close;
+      validCount += 1;
+    }
+
+    if (i >= period) {
+      const drop = values[i - period];
+      if (Number.isFinite(drop) && drop > 0) {
+        sum -= drop;
+        validCount -= 1;
+      }
+    }
+
+    if (i >= period - 1 && validCount === period) {
+      result.push({ time: candles[i].time, value: sum / period });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Collapses daily line points to ISO weeks using the first trading day's timestamp
+ * (matching aggregateWeeklyCandles) and the last value in that week.
+ */
+export function sampleWeeklyLinePoints(points: readonly LinePoint[]): LinePoint[] {
+  const result: LinePoint[] = [];
+  let currentKey = '';
+  let current: LinePoint | null = null;
+
+  for (const pt of points) {
+    const weekKey = getIsoWeekKey(pt.time);
+    if (weekKey !== currentKey || current === null) {
+      currentKey = weekKey;
+      current = { time: pt.time, value: pt.value };
+      result.push(current);
+    } else {
+      current.value = pt.value;
+    }
+  }
+
+  return result;
+}
+

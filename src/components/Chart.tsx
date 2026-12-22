@@ -13,12 +13,15 @@ import {
 import {
   aggregateWeeklyCandles,
   buildTimeline,
+  computeSmaSeries,
   logicalSpanDays,
   mapLogicalRange,
   nextResolutionForSpan,
   pickInitialResolution,
+  sampleWeeklyLinePoints,
   zoomLogicalRange,
   type CandleResolution,
+  type LinePoint,
 } from '../data/candles';
 import { aggregateWeeklyFanPoints } from '../data/fan';
 import type {
@@ -106,11 +109,14 @@ export function Chart({
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const medianSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const smaSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const fanPrimitiveRef = useRef<FanPrimitive | null>(null);
   const barrierPrimitiveRef = useRef<BarrierDriftPrimitive | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const dailyRef = useRef<readonly Candle[]>([]);
   const weeklyRef = useRef<readonly Candle[]>([]);
+  const dailySmaRef = useRef<readonly LinePoint[]>([]);
+  const weeklySmaRef = useRef<readonly LinePoint[]>([]);
   const dailyFanRef = useRef<readonly FanPoint[]>([]);
   const weeklyFanRef = useRef<readonly FanPoint[]>([]);
   const dailyTimelineRef = useRef<readonly string[]>([]);
@@ -125,6 +131,8 @@ export function Chart({
 
   const asOf = candles.length > 0 ? candles[candles.length - 1].time : '';
   const weeklyCandles = useMemo(() => aggregateWeeklyCandles(candles), [candles]);
+  const dailySma200 = useMemo(() => computeSmaSeries(candles, 200), [candles]);
+  const weeklySma200 = useMemo(() => sampleWeeklyLinePoints(dailySma200), [dailySma200]);
   const weeklyFanPoints = useMemo(() => aggregateWeeklyFanPoints(fanPoints), [fanPoints]);
   const dailyTimeline = useMemo(() => buildTimeline(candles, fanPoints), [candles, fanPoints]);
   const weeklyTimeline = useMemo(
@@ -174,6 +182,15 @@ export function Chart({
     const barrierPrimitive = new BarrierDriftPrimitive();
     series.attachPrimitive(barrierPrimitive);
 
+    const smaSeries = chart.addSeries(LineSeries, {
+      color: 'rgba(227, 179, 65, 0.7)',
+      lineWidth: 1,
+      priceFormat,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+
     const medianSeries = chart.addSeries(LineSeries, {
       color: '#58a6ff',
       lineWidth: 2,
@@ -221,8 +238,10 @@ export function Chart({
         resolutionRef.current = targetRes;
         setResolution(targetRes);
         const nextCandles = targetRes === '1w' ? weeklyRef.current : dailyRef.current;
+        const nextSma = targetRes === '1w' ? weeklySmaRef.current : dailySmaRef.current;
         const nextFan = targetRes === '1w' ? weeklyFanRef.current : dailyFanRef.current;
         series.setData([...nextCandles]);
+        smaSeries.setData([...nextSma]);
         medianSeries.setData(toMedianLineData(nextFan));
         fanPrimitive.setPoints(nextFan);
         barrierPrimitive.setBarriers(
@@ -391,6 +410,7 @@ export function Chart({
 
     chartRef.current = chart;
     seriesRef.current = series;
+    smaSeriesRef.current = smaSeries;
     medianSeriesRef.current = medianSeries;
     fanPrimitiveRef.current = fanPrimitive;
     barrierPrimitiveRef.current = barrierPrimitive;
@@ -413,6 +433,7 @@ export function Chart({
       medianSeries.detachPrimitive(fanPrimitive);
       priceLinesRef.current = [];
       seriesRef.current = null;
+      smaSeriesRef.current = null;
       medianSeriesRef.current = null;
       fanPrimitiveRef.current = null;
       barrierPrimitiveRef.current = null;
@@ -423,14 +444,19 @@ export function Chart({
 
   useEffect(() => {
     const series = seriesRef.current;
+    const smaSeries = smaSeriesRef.current;
     const medianSeries = medianSeriesRef.current;
     const fanPrimitive = fanPrimitiveRef.current;
     const barrierPrimitive = barrierPrimitiveRef.current;
     const chart = chartRef.current;
-    if (!series || !medianSeries || !fanPrimitive || !barrierPrimitive || !chart) return;
+    if (!series || !smaSeries || !medianSeries || !fanPrimitive || !barrierPrimitive || !chart) {
+      return;
+    }
 
     dailyRef.current = candles;
     weeklyRef.current = weeklyCandles;
+    dailySmaRef.current = dailySma200;
+    weeklySmaRef.current = weeklySma200;
     dailyFanRef.current = fanPoints;
     weeklyFanRef.current = weeklyFanPoints;
     dailyTimelineRef.current = dailyTimeline;
@@ -439,6 +465,7 @@ export function Chart({
 
     if (candles.length === 0) {
       series.setData([]);
+      smaSeries.setData([]);
       medianSeries.setData([]);
       fanPrimitive.setPoints([]);
       barrierPrimitive.setBarriers([]);
@@ -452,8 +479,10 @@ export function Chart({
         resolutionRef.current = initial;
         setResolution(initial);
         const data = initial === '1w' ? weeklyCandles : candles;
+        const activeSma = initial === '1w' ? weeklySma200 : dailySma200;
         const activeFan = initial === '1w' ? weeklyFanPoints : fanPoints;
         series.setData([...data]);
+        smaSeries.setData([...activeSma]);
         medianSeries.setData(toMedianLineData(activeFan));
         fanPrimitive.setPoints(activeFan);
         barrierPrimitive.setBarriers(
@@ -474,8 +503,10 @@ export function Chart({
     }
 
     const activeData = resolutionRef.current === '1w' ? weeklyCandles : candles;
+    const activeSma = resolutionRef.current === '1w' ? weeklySma200 : dailySma200;
     const activeFan = resolutionRef.current === '1w' ? weeklyFanPoints : fanPoints;
     series.setData([...activeData]);
+    smaSeries.setData([...activeSma]);
     medianSeries.setData(toMedianLineData(activeFan));
     fanPrimitive.setPoints(activeFan);
     barrierPrimitive.setBarriers(
@@ -492,6 +523,8 @@ export function Chart({
     decimals,
     candles,
     weeklyCandles,
+    dailySma200,
+    weeklySma200,
     fanPoints,
     weeklyFanPoints,
     dailyTimeline,

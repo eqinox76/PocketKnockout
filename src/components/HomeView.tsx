@@ -1,5 +1,4 @@
 import { useState } from 'preact/hooks';
-import { computeRegimeGate } from '../data/barrierSolver';
 import {
   formatPrice,
   formatSignedPct,
@@ -7,23 +6,7 @@ import {
   SYMBOL_BY_ID,
   SYMBOLS,
 } from '../data/symbols';
-import type { CachedEod, RegimeGate, SymbolDef } from '../types';
-
-function regimePillMeta(gate: RegimeGate): { label: string; cls: string } {
-  switch (gate.verdict) {
-    case 'go-long':
-      return { label: 'LONG', cls: 'regime-pill--long' };
-    case 'tight-long':
-      return { label: 'LONG 2%', cls: 'regime-pill--warn' };
-    case 'go-short':
-      return { label: 'SHORT', cls: 'regime-pill--short' };
-    case 'tight-short':
-      return { label: 'SHORT 2%', cls: 'regime-pill--warn' };
-    case 'no-go-vol':
-    case 'no-go-trend':
-      return { label: 'WAIT', cls: 'regime-pill--wait' };
-  }
-}
+import type { CachedEod, SymbolDef } from '../types';
 
 interface HomeViewProps {
   historySymbols: string[];
@@ -87,8 +70,6 @@ export function HomeView({ historySymbols, eodBySymbol, onSelect }: HomeViewProp
           items.map((item) => {
             const cached = eodBySymbol[item.symbol];
             const stats = cached ? getSpotStats(cached.candles) : null;
-            const gate = cached ? computeRegimeGate(cached.candles) : null;
-            const pill = gate ? regimePillMeta(gate) : null;
 
             return (
               <button
@@ -101,7 +82,6 @@ export function HomeView({ historySymbols, eodBySymbol, onSelect }: HomeViewProp
                   <div class="underlying-primary">
                     <span class="underlying-symbol">{item.symbol}</span>
                     <span class="asset-pill">{item.assetClass}</span>
-                    {pill && <span class={`regime-pill ${pill.cls}`}>{pill.label}</span>}
                   </div>
                   <span class="underlying-name">{item.name}</span>
                 </div>
