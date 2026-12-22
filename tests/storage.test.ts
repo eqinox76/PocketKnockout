@@ -3,18 +3,23 @@ import test from 'node:test';
 import { getSpotStats, SYMBOL_BY_ID, SYMBOLS } from '../src/data/symbols.ts';
 import {
   DEFAULT_SOLVER_SETTINGS,
+  isValidIsoDate,
   loadAllCachedEod,
   loadCachedEod,
   loadCachedFan,
   loadCachedKnockouts,
   loadCachedSolvedKnockouts,
   loadHistory,
+  loadPositions,
   loadSolverSettings,
+  normalizeIsin,
+  parsePositionPrice,
   recordHistory,
   saveCachedEod,
   saveCachedFan,
   saveCachedKnockouts,
   saveCachedSolvedKnockouts,
+  savePositions,
   saveSolverSettings,
 } from '../src/storage.ts';
 import type {
@@ -22,6 +27,7 @@ import type {
   CachedFan,
   CachedKnockouts,
   CachedSolvedKnockouts,
+  KoPosition,
 } from '../src/types.ts';
 
 function withMockLocalStorage(run: (store: Map<string, string>) => void): void {
@@ -300,4 +306,63 @@ test('solved knockout storage persists, reloads, and rejects invalid records', (
     );
     assert.equal(loadCachedSolvedKnockouts('DAX'), null);
   });
+});
+
+test('positions storage persists, cleans up empty lists, filters invalid items, and deduplicates by id', () => {
+  withMockLocalStorage((store) => {
+    const items: KoPosition[] = [
+      { id: 'pos-1', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 12.34 },
+      { id: 'pos-2', isin: 'DE000HS12345', buyDate: '2026-12-18', buyPrice: 0.085 },
+    ];
+
+    assert.deepEqual(loadPositions('DAX'), []);
+    savePositions('DAX', items);
+    assert.deepEqual(loadPositions('DAX'), items);
+    assert.deepEqual(loadPositions('SPX'), []);
+
+    store.set(
+      'pk.positions.v1.DAX',
+      JSON.stringify([
+        items[0],
+        items[0],
+        { id: '', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 1 },
+        { id: 'bad-isin', isin: 'INVALID', buyDate: '2026-12-20', buyPrice: 1 },
+        { id: 'bad-date', isin: 'DE000VJ70064', buyDate: '2026-02-30', buyPrice: 1 },
+        { id: 'bad-price', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 0 },
+        items[1],
+      ]),
+    );
+    assert.deepEqual(loadPositions('DAX'), items);
+
+    store.set('pk.positions.v1.DAX', '{broken');
+    assert.deepEqual(loadPositions('DAX'), []);
+
+    savePositions('DAX', items);
+    assert.ok(store.has('pk.positions.v1.DAX'));
+    savePositions('DAX', []);
+    assert.equal(store.has('pk.positions.v1.DAX'), false);
+  });
+});
+
+test('position input helpers normalize ISINs, parse prices, and validate ISO calendar dates', () => {
+  assert.equal(normalizeIsin(' de000 vj70 064 '), 'DE000VJ70064');
+  assert.equal(normalizeIsin('DE000VJ7006'), null);
+  assert.equal(normalizeIsin('12000VJ70064'), null);
+  assert.equal(normalizeIsin('DE000VJ7006!'), null);
+
+  assert.equal(parsePositionPrice('12.34'), 12.34);
+  assert.equal(parsePositionPrice('12,34'), 12.34);
+  assert.equal(parsePositionPrice(' 0,085 '), 0.085);
+  assert.equal(parsePositionPrice('0'), null);
+  assert.equal(parsePositionPrice('-5'), null);
+  assert.equal(parsePositionPrice('1.2.3'), null);
+  assert.equal(parsePositionPrice('abc'), null);
+  assert.equal(parsePositionPrice(''), null);
+
+  assert.equal(isValidIsoDate('2026-12-22'), true);
+  assert.equal(isValidIsoDate('2024-02-29'), true);
+  assert.equal(isValidIsoDate('2026-02-29'), false);
+  assert.equal(isValidIsoDate('2026-02-30'), false);
+  assert.equal(isValidIsoDate('2026-13-01'), false);
+  assert.equal(isValidIsoDate('22.12.2026'), false);
 });

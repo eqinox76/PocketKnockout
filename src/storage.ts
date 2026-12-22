@@ -10,6 +10,7 @@ import type {
   FinancingRatePreset,
   IssuerId,
   KnockoutCert,
+  KoPosition,
   SolverSettings,
   TargetPMode,
   VolatilityWindowKey,
@@ -20,6 +21,7 @@ const EOD_KEY_PREFIX = 'pk.eod.v2.';
 const FAN_KEY_PREFIX = 'pk.fan.v1.';
 const KO_KEY_PREFIX = 'pk.ko.v1.';
 const M1_KO_KEY_PREFIX = 'pk.m1ko.v1.';
+const POSITIONS_KEY_PREFIX = 'pk.positions.v1.';
 const SOLVER_SETTINGS_KEY = 'pk.solver.v1';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{10}$/;
@@ -337,6 +339,77 @@ export function loadCachedSolvedKnockouts(symbol: string): CachedSolvedKnockouts
 export function saveCachedSolvedKnockouts(symbol: string, data: CachedSolvedKnockouts): void {
   try {
     localStorage.setItem(`${M1_KO_KEY_PREFIX}${symbol}`, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export function normalizeIsin(raw: string): string | null {
+  const normalized = raw.replace(/\s+/g, '').toUpperCase();
+  return ISIN_RE.test(normalized) ? normalized : null;
+}
+
+export function parsePositionPrice(raw: string): number | null {
+  const normalized = raw.replace(/\s+/g, '').replace(',', '.');
+  if (!/^\d+(?:\.\d+)?$/.test(normalized)) return null;
+  const value = Number(normalized);
+  return isPositiveFinite(value) ? value : null;
+}
+
+export function isValidIsoDate(raw: string): boolean {
+  if (!ISO_DATE_RE.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function isValidKoPosition(item: unknown): item is KoPosition {
+  if (!item || typeof item !== 'object') return false;
+  const p = item as Partial<KoPosition>;
+  return (
+    typeof p.id === 'string' &&
+    p.id.length > 0 &&
+    typeof p.isin === 'string' &&
+    ISIN_RE.test(p.isin) &&
+    typeof p.buyDate === 'string' &&
+    isValidIsoDate(p.buyDate) &&
+    isPositiveFinite(p.buyPrice)
+  );
+}
+
+export function loadPositions(symbol: string): KoPosition[] {
+  try {
+    const raw = localStorage.getItem(`${POSITIONS_KEY_PREFIX}${symbol}`);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+
+    const seen = new Set<string>();
+    const result: KoPosition[] = [];
+    for (const item of parsed) {
+      if (isValidKoPosition(item) && !seen.has(item.id)) {
+        seen.add(item.id);
+        result.push(item);
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+export function savePositions(symbol: string, positions: readonly KoPosition[]): void {
+  try {
+    const key = `${POSITIONS_KEY_PREFIX}${symbol}`;
+    if (positions.length === 0) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(positions));
+    }
   } catch {
     // Ignore storage quota or private-mode errors
   }

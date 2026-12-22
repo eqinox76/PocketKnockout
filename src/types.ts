@@ -162,3 +162,10 @@ export interface CachedSolvedKnockouts {
   fetchedAt: number;
   certs: KnockoutCert[];
 }
+
+export interface KoPosition {
+  id: string;
+  isin: string;
+  buyDate: string;
+  buyPrice: number;
+}

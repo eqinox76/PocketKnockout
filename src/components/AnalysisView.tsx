@@ -18,13 +18,18 @@ import { fetchKnockoutsForBands, fetchKnockoutsForTargets } from '../data/knocko
 import { formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
 import { computeVolatilityBands } from '../data/volatility';
 import {
+  isValidIsoDate,
   loadCachedFan,
   loadCachedKnockouts,
   loadCachedSolvedKnockouts,
+  loadPositions,
   loadSolverSettings,
+  normalizeIsin,
+  parsePositionPrice,
   saveCachedFan,
   saveCachedKnockouts,
   saveCachedSolvedKnockouts,
+  savePositions,
   saveSolverSettings,
 } from '../storage';
 import type {
@@ -37,6 +42,7 @@ import type {
   DirectionBias,
   FinancingRatePreset,
   KnockoutCert,
+  KoPosition,
   SolvedBarrier,
   SolverSettings,
   StretchState,
@@ -83,6 +89,14 @@ function formatSignedNumber(value: number, decimals = 2): string {
   const rounded = Number(value.toFixed(decimals));
   const clean = Object.is(rounded, -0) ? 0 : rounded;
   return `${clean > 0 ? '+' : ''}${clean.toFixed(decimals)}`;
+}
+
+function todayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 const STRETCH_META: Record<StretchState, { label: string; toneClass: string }> = {
@@ -198,6 +212,14 @@ export function AnalysisView({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeInfoKey, setActiveInfoKey] = useState<GateInfoKey | null>(null);
   const [copiedIsin, setCopiedIsin] = useState<string | null>(null);
+  const [positions, setPositions] = useState<KoPosition[]>(() =>
+    loadPositions(symbolDef.symbol),
+  );
+  const [addingPosition, setAddingPosition] = useState(false);
+  const [posIsin, setPosIsin] = useState('');
+  const [posDate, setPosDate] = useState(() => todayIsoDate());
+  const [posPrice, setPosPrice] = useState('');
+  const [posError, setPosError] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -440,6 +462,55 @@ export function AnalysisView({
     );
   }
 
+  function openAddPosition() {
+    setPosIsin('');
+    setPosDate(todayIsoDate());
+    setPosPrice('');
+    setPosError(null);
+    setAddingPosition(true);
+  }
+
+  function cancelAddPosition() {
+    setAddingPosition(false);
+    setPosError(null);
+  }
+
+  function handleAddPosition(e: Event) {
+    e.preventDefault();
+    const isin = normalizeIsin(posIsin);
+    if (!isin) {
+      setPosError('Enter a valid 12-character ISIN');
+      return;
+    }
+    if (!isValidIsoDate(posDate)) {
+      setPosError('Enter a valid buy date');
+      return;
+    }
+    const price = parsePositionPrice(posPrice);
+    if (price === null) {
+      setPosError('Enter a positive buy price');
+      return;
+    }
+
+    const entry: KoPosition = {
+      id: crypto.randomUUID(),
+      isin,
+      buyDate: posDate,
+      buyPrice: price,
+    };
+    const next = [entry, ...positions].sort((a, b) => b.buyDate.localeCompare(a.buyDate));
+    savePositions(symbolDef.symbol, next);
+    setPositions(next);
+    setAddingPosition(false);
+    setPosError(null);
+  }
+
+  function handleDeletePosition(id: string) {
+    const next = positions.filter((p) => p.id !== id);
+    savePositions(symbolDef.symbol, next);
+    setPositions(next);
+  }
+
   function renderKoCard({
     key,
     label,
@@ -676,193 +747,287 @@ export function AnalysisView({
       </section>
 
       <section class="analysis-ko-pane">
-        {stats ? (
-          <>
-            {marketCtx && (
-              <div class="gate-wrap">
-                <button
-                  type="button"
-                  class="gate-strip"
-                  aria-expanded={drawerOpen}
-                  onClick={() =>
-                    setDrawerOpen((open) => {
-                      if (open) setActiveInfoKey(null);
-                      return !open;
-                    })
-                  }
-                >
-                  <span class={`gate-pill ${STRETCH_META[marketCtx.stretchState].toneClass}`}>
-                    {STRETCH_META[marketCtx.stretchState].label}
-                  </span>
-                  <span class="gate-metrics num">
-                    <span>z {formatSignedNumber(marketCtx.z20, 1)}</span>
-                    <span>{VOL_STATE_LABELS[marketCtx.volState]}</span>
-                    {marketCtx.sma200Pct !== null && (
-                      <span>200d {formatSignedPct(marketCtx.sma200Pct, 1)}</span>
-                    )}
-                    <span>
-                      p* {activeTargetP}
-                      {solverSettings.targetPMode !== 'auto' ? '·m' : ''}
-                    </span>
-                  </span>
-                  <span class="gate-chevron" aria-hidden="true">
-                    {drawerOpen ? '▴' : '▾'}
-                  </span>
-                </button>
-
-                {drawerOpen && (
-                  <div class="gate-drawer">
-                    <div class="gate-diag-grid num">
-                      <div class="gate-diag-item">
-                        <span class="gate-diag-label">
-                          Stretch 20d {renderInfoButton('stretch20')}
-                        </span>
-                        <span class="gate-diag-value">{formatSignedNumber(marketCtx.z20)}</span>
-                      </div>
-                      <div class="gate-diag-item">
-                        <span class="gate-diag-label">
-                          Stretch 50d {renderInfoButton('stretch50')}
-                        </span>
-                        <span class="gate-diag-value">{formatSignedNumber(marketCtx.z50)}</span>
-                      </div>
-                      <div class="gate-diag-item">
-                        <span class="gate-diag-label">
-                          3M drawdown {renderInfoButton('drawdown')}
-                        </span>
-                        <span class="gate-diag-value">{formatSignedPct(marketCtx.dd63Pct, 1)}</span>
-                      </div>
-                      <div class="gate-diag-item">
-                        <span class="gate-diag-label">
-                          Vol trend {renderInfoButton('volTrend')}
-                        </span>
-                        <span class="gate-diag-value">{marketCtx.volAccel.toFixed(2)}x</span>
-                      </div>
-                      <div class="gate-diag-item gate-diag-item--wide">
-                        <span class="gate-diag-label">
-                          Volatility (1M / 1Q / 1Y) {renderInfoButton('volatility')}
-                        </span>
-                        <span class="gate-diag-value">
-                          {(marketCtx.yzVol1m * 100).toFixed(1)}% /{' '}
-                          {(marketCtx.yzVol1q * 100).toFixed(1)}% /{' '}
-                          {(marketCtx.yzVol1y * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                      <div class="gate-diag-item">
-                        <span class="gate-diag-label">
-                          1Y vol rank {renderInfoButton('volRank')}
-                        </span>
-                        <span class="gate-diag-value">{Math.round(marketCtx.volPct1y)}%</span>
-                      </div>
-                      <div class="gate-diag-item">
-                        <span class="gate-diag-label">
-                          Down / Up vol {renderInfoButton('downUp')}
-                        </span>
-                        <span class="gate-diag-value">{marketCtx.downUpRatio.toFixed(2)}</span>
-                      </div>
-                      <div class="gate-diag-item">
-                        <span class="gate-diag-label">
-                          Overnight gap {renderInfoButton('gap')}
-                        </span>
-                        <span class="gate-diag-value">{Math.round(marketCtx.gapShare * 100)}%</span>
-                      </div>
-                    </div>
-                    {activeInfoKey && (
-                      <div class="gate-info-box" role="note">
-                        <strong class="gate-info-title">{GATE_INFO[activeInfoKey].title}:</strong>{' '}
-                        {GATE_INFO[activeInfoKey].text}
-                      </div>
-                    )}
-                    <div class="gate-control-row">
-                      <span class="gate-control-label">
-                        Target KO prob {renderInfoButton('targetP')}
-                      </span>
-                      <div class="gate-pills">
-                        {TARGET_P_OPTIONS.map((opt) => (
-                          <button
-                            key={String(opt.value)}
-                            type="button"
-                            class={`solver-pill ${
-                              solverSettings.targetPMode === opt.value ? 'solver-pill--active' : ''
-                            }`}
-                            onClick={() => updateSolverSettings({ targetPMode: opt.value })}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div class="gate-control-row">
-                      <span class="gate-control-label">
-                        Financing rate {renderInfoButton('financing')}
-                      </span>
-                      <div class="gate-pills">
-                        {FINANCING_OPTIONS.map((opt) => (
-                          <button
-                            key={String(opt.value)}
-                            type="button"
-                            class={`solver-pill ${
-                              solverSettings.financingRate === opt.value
-                                ? 'solver-pill--active'
-                                : ''
-                            }`}
-                            onClick={() => updateSolverSettings({ financingRate: opt.value })}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {(statusText || statusError) && (
-              <div class="ko-status-bar">
-                {statusText ? (
-                  <span class="ko-status-text">{statusText}</span>
-                ) : statusError ? (
+        <div class="analysis-lower-scroll">
+          {stats ? (
+            <>
+              {marketCtx && (
+                <div class="gate-wrap">
                   <button
                     type="button"
-                    class="ko-status-retry"
-                    onClick={statusError.retry}
+                    class="gate-strip"
+                    aria-expanded={drawerOpen}
+                    onClick={() =>
+                      setDrawerOpen((open) => {
+                        if (open) setActiveInfoKey(null);
+                        return !open;
+                      })
+                    }
                   >
-                    {statusError.message} · Retry
+                    <span class={`gate-pill ${STRETCH_META[marketCtx.stretchState].toneClass}`}>
+                      {STRETCH_META[marketCtx.stretchState].label}
+                    </span>
+                    <span class="gate-metrics num">
+                      <span>z {formatSignedNumber(marketCtx.z20, 1)}</span>
+                      <span>{VOL_STATE_LABELS[marketCtx.volState]}</span>
+                      {marketCtx.sma200Pct !== null && (
+                        <span>200d {formatSignedPct(marketCtx.sma200Pct, 1)}</span>
+                      )}
+                      <span>
+                        p* {activeTargetP}
+                        {solverSettings.targetPMode !== 'auto' ? '·m' : ''}
+                      </span>
+                    </span>
+                    <span class="gate-chevron" aria-hidden="true">
+                      {drawerOpen ? '▴' : '▾'}
+                    </span>
                   </button>
-                ) : null}
+
+                  {drawerOpen && (
+                    <div class="gate-drawer">
+                      <div class="gate-diag-grid num">
+                        <div class="gate-diag-item">
+                          <span class="gate-diag-label">
+                            Stretch 20d {renderInfoButton('stretch20')}
+                          </span>
+                          <span class="gate-diag-value">{formatSignedNumber(marketCtx.z20)}</span>
+                        </div>
+                        <div class="gate-diag-item">
+                          <span class="gate-diag-label">
+                            Stretch 50d {renderInfoButton('stretch50')}
+                          </span>
+                          <span class="gate-diag-value">{formatSignedNumber(marketCtx.z50)}</span>
+                        </div>
+                        <div class="gate-diag-item">
+                          <span class="gate-diag-label">
+                            3M drawdown {renderInfoButton('drawdown')}
+                          </span>
+                          <span class="gate-diag-value">{formatSignedPct(marketCtx.dd63Pct, 1)}</span>
+                        </div>
+                        <div class="gate-diag-item">
+                          <span class="gate-diag-label">
+                            Vol trend {renderInfoButton('volTrend')}
+                          </span>
+                          <span class="gate-diag-value">{marketCtx.volAccel.toFixed(2)}x</span>
+                        </div>
+                        <div class="gate-diag-item gate-diag-item--wide">
+                          <span class="gate-diag-label">
+                            Volatility (1M / 1Q / 1Y) {renderInfoButton('volatility')}
+                          </span>
+                          <span class="gate-diag-value">
+                            {(marketCtx.yzVol1m * 100).toFixed(1)}% /{' '}
+                            {(marketCtx.yzVol1q * 100).toFixed(1)}% /{' '}
+                            {(marketCtx.yzVol1y * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                        <div class="gate-diag-item">
+                          <span class="gate-diag-label">
+                            1Y vol rank {renderInfoButton('volRank')}
+                          </span>
+                          <span class="gate-diag-value">{Math.round(marketCtx.volPct1y)}%</span>
+                        </div>
+                        <div class="gate-diag-item">
+                          <span class="gate-diag-label">
+                            Down / Up vol {renderInfoButton('downUp')}
+                          </span>
+                          <span class="gate-diag-value">{marketCtx.downUpRatio.toFixed(2)}</span>
+                        </div>
+                        <div class="gate-diag-item">
+                          <span class="gate-diag-label">
+                            Overnight gap {renderInfoButton('gap')}
+                          </span>
+                          <span class="gate-diag-value">{Math.round(marketCtx.gapShare * 100)}%</span>
+                        </div>
+                      </div>
+                      {activeInfoKey && (
+                        <div class="gate-info-box" role="note">
+                          <strong class="gate-info-title">{GATE_INFO[activeInfoKey].title}:</strong>{' '}
+                          {GATE_INFO[activeInfoKey].text}
+                        </div>
+                      )}
+                      <div class="gate-control-row">
+                        <span class="gate-control-label">
+                          Target KO prob {renderInfoButton('targetP')}
+                        </span>
+                        <div class="gate-pills">
+                          {TARGET_P_OPTIONS.map((opt) => (
+                            <button
+                              key={String(opt.value)}
+                              type="button"
+                              class={`solver-pill ${
+                                solverSettings.targetPMode === opt.value
+                                  ? 'solver-pill--active'
+                                  : ''
+                              }`}
+                              onClick={() => updateSolverSettings({ targetPMode: opt.value })}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div class="gate-control-row">
+                        <span class="gate-control-label">
+                          Financing rate {renderInfoButton('financing')}
+                        </span>
+                        <div class="gate-pills">
+                          {FINANCING_OPTIONS.map((opt) => (
+                            <button
+                              key={String(opt.value)}
+                              type="button"
+                              class={`solver-pill ${
+                                solverSettings.financingRate === opt.value
+                                  ? 'solver-pill--active'
+                                  : ''
+                              }`}
+                              onClick={() => updateSolverSettings({ financingRate: opt.value })}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(statusText || statusError) && (
+                <div class="ko-status-bar">
+                  {statusText ? (
+                    <span class="ko-status-text">{statusText}</span>
+                  ) : statusError ? (
+                    <button
+                      type="button"
+                      class="ko-status-retry"
+                      onClick={statusError.retry}
+                    >
+                      {statusError.message} · Retry
+                    </button>
+                  ) : null}
+                </div>
+              )}
+
+              <div class="ko-columns">
+                <div class="ko-column">
+                  <div class="ko-col-header ko-col-header--short">
+                    <span>SHORT</span>
+                    {renderColumnHeaderBadge('short')}
+                  </div>
+                  <div class="ko-list">
+                    {renderM1ColumnSection('short', stats.spot)}
+                    {koBands.length > 0 && <div class="ko-section-divider">±2σ</div>}
+                    {koBands.map((band) => renderBandSlot(band, 'short', stats.spot))}
+                  </div>
+                </div>
+                <div class="ko-column">
+                  <div class="ko-col-header ko-col-header--long">
+                    <span>LONG</span>
+                    {renderColumnHeaderBadge('long')}
+                  </div>
+                  <div class="ko-list">
+                    {renderM1ColumnSection('long', stats.spot)}
+                    {koBands.length > 0 && <div class="ko-section-divider">±2σ</div>}
+                    {koBands.map((band) => renderBandSlot(band, 'long', stats.spot))}
+                  </div>
+                </div>
               </div>
+            </>
+          ) : (
+            <div class="ko-empty">
+              {isLoading ? 'Loading certificates…' : 'Waiting for EOD spot price'}
+            </div>
+          )}
+
+          <div class="positions-section">
+            <div class="positions-header">
+              <span class="positions-title num">
+                {positions.length > 0 ? `POSITIONS · ${positions.length}` : 'POSITIONS'}
+              </span>
+              <button
+                type="button"
+                class="pos-add-btn"
+                onClick={addingPosition ? cancelAddPosition : openAddPosition}
+              >
+                {addingPosition ? 'Cancel' : '+ Add'}
+              </button>
+            </div>
+
+            {addingPosition && (
+              <form class="pos-form" onSubmit={handleAddPosition}>
+                <input
+                  type="text"
+                  class="pos-input num"
+                  value={posIsin}
+                  onInput={(e) => setPosIsin(e.currentTarget.value)}
+                  placeholder="ISIN (e.g. DE000...)"
+                  aria-label="ISIN"
+                  autocapitalize="characters"
+                  autocomplete="off"
+                  spellcheck={false}
+                />
+                <div class="pos-form-row">
+                  <input
+                    type="date"
+                    class="pos-input num"
+                    value={posDate}
+                    onInput={(e) => setPosDate(e.currentTarget.value)}
+                    aria-label="Buy date"
+                  />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    class="pos-input num"
+                    value={posPrice}
+                    onInput={(e) => setPosPrice(e.currentTarget.value)}
+                    placeholder="Price (€)"
+                    aria-label="Buy price in EUR"
+                  />
+                </div>
+                {posError && <div class="pos-form-error">{posError}</div>}
+                <div class="pos-form-actions">
+                  <button type="button" class="pos-btn" onClick={cancelAddPosition}>
+                    Cancel
+                  </button>
+                  <button type="submit" class="pos-btn pos-btn--primary">
+                    Save
+                  </button>
+                </div>
+              </form>
             )}
 
-            <div class="ko-columns">
-              <div class="ko-column">
-                <div class="ko-col-header ko-col-header--short">
-                  <span>SHORT</span>
-                  {renderColumnHeaderBadge('short')}
-                </div>
-                <div class="ko-list">
-                  {renderM1ColumnSection('short', stats.spot)}
-                  {koBands.length > 0 && <div class="ko-section-divider">±2σ</div>}
-                  {koBands.map((band) => renderBandSlot(band, 'short', stats.spot))}
-                </div>
-              </div>
-              <div class="ko-column">
-                <div class="ko-col-header ko-col-header--long">
-                  <span>LONG</span>
-                  {renderColumnHeaderBadge('long')}
-                </div>
-                <div class="ko-list">
-                  {renderM1ColumnSection('long', stats.spot)}
-                  {koBands.length > 0 && <div class="ko-section-divider">±2σ</div>}
-                  {koBands.map((band) => renderBandSlot(band, 'long', stats.spot))}
-                </div>
-              </div>
+            <div class="pos-list">
+              {positions.length === 0 && !addingPosition ? (
+                <div class="pos-empty">No positions yet</div>
+              ) : (
+                positions.map((pos) => (
+                  <div
+                    key={pos.id}
+                    class={`pos-card ${copiedIsin === pos.isin ? 'pos-card--copied' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      class="pos-card-main"
+                      onClick={() => void handleCopyIsin(pos.isin)}
+                    >
+                      <span class="pos-isin num">{pos.isin}</span>
+                      <span class="pos-meta num">
+                        {pos.buyDate} · {formatEurPrice(pos.buyPrice)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      class="pos-delete-btn"
+                      aria-label={`Delete position ${pos.isin}`}
+                      onClick={() => handleDeletePosition(pos.id)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
-          </>
-        ) : (
-          <div class="ko-empty">
-            {isLoading ? 'Loading certificates…' : 'Waiting for EOD spot price'}
           </div>
-        )}
+        </div>
 
         {copiedIsin && (
           <div class="copy-toast num" role="status" aria-live="polite">
