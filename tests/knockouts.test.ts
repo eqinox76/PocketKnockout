@@ -7,7 +7,6 @@ import {
   getSolvedBarrierTargetRanges,
   isKnockoutsFresh,
   isSolvedKnockoutsFresh,
-  KO_CACHE_TTL_MS,
   parseGermanNumber,
   parseHsbcUidlResponse,
   parseSgSearchResponse,
@@ -149,16 +148,12 @@ test('selectBestKnockouts picks lowest spread within 1% safe buffer and breaks t
   assert.ok(Math.abs(longWinner.spreadPct - computeSpreadPct(21.49, 21.5)!) < 1e-12);
 });
 
-test('isKnockoutsFresh enforces 15-minute TTL, non-negative age, and matching asOf', () => {
-  const now = 1_766_130_000_000;
-  const cached: CachedKnockouts = { asOf: '2026-12-18', fetchedAt: now - 1000, certs: [] };
+test('isKnockoutsFresh checks matching EOD asOf date', () => {
+  const cached: CachedKnockouts = { asOf: '2026-12-18', fetchedAt: 1_766_130_000_000, certs: [] };
 
-  assert.equal(isKnockoutsFresh(null, '2026-12-18', now), false);
-  assert.equal(isKnockoutsFresh(cached, '2026-12-18', now), true);
-  assert.equal(isKnockoutsFresh(cached, '2026-12-19', now), false);
-  assert.equal(isKnockoutsFresh(cached, '2026-12-18', cached.fetchedAt + KO_CACHE_TTL_MS - 1), true);
-  assert.equal(isKnockoutsFresh(cached, '2026-12-18', cached.fetchedAt + KO_CACHE_TTL_MS), false);
-  assert.equal(isKnockoutsFresh(cached, '2026-12-18', cached.fetchedAt - 1), false);
+  assert.equal(isKnockoutsFresh(null, '2026-12-18'), false);
+  assert.equal(isKnockoutsFresh(cached, '2026-12-18'), true);
+  assert.equal(isKnockoutsFresh(cached, '2026-12-19'), false);
 });
 
 test('parseGermanNumber parses localized numbers, strips units/HTML, and rejects placeholders', () => {
@@ -437,16 +432,14 @@ test('getSolvedBarrierTargetRanges, selectBestKnockoutsForTargets, and isSolvedK
   assert.equal(selected[0].isin, 'DE0000000102');
   assert.equal(selected[1].isin, 'DE0000000103');
 
-  const now = 1_766_130_000_000;
   const cached: CachedSolvedKnockouts = {
     asOf: '2026-12-18',
     paramsKey: 'long:1m:5500',
-    fetchedAt: now - 1000,
+    fetchedAt: 1_766_130_000_000,
     certs: selected,
   };
-  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5500', now), true);
-  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5400', now), false);
-  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-19', 'long:1m:5500', now), false);
-  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5500', now + KO_CACHE_TTL_MS), false);
-  assert.equal(isSolvedKnockoutsFresh(null, '2026-12-18', 'long:1m:5500', now), false);
+  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5500'), true);
+  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5400'), false);
+  assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-19', 'long:1m:5500'), false);
+  assert.equal(isSolvedKnockoutsFresh(null, '2026-12-18', 'long:1m:5500'), false);
 });

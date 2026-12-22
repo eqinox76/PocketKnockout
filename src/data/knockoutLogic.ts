@@ -9,7 +9,6 @@ import type {
   VolatilityWindowKey,
 } from '../types';
 
-export const KO_CACHE_TTL_MS = 15 * 60 * 1000;
 export const MAX_BARRIER_BUFFER_PCT = 0.01;
 
 export interface RawKnockoutCandidate {
@@ -186,22 +185,16 @@ export function selectBestKnockouts(
 export function isKnockoutsFresh(
   cached: CachedKnockouts | null,
   asOf: string,
-  nowMs: number,
 ): boolean {
-  if (!cached || cached.asOf !== asOf) return false;
-  const age = nowMs - cached.fetchedAt;
-  return age >= 0 && age < KO_CACHE_TTL_MS;
+  return cached !== null && cached.asOf === asOf;
 }
 
 export function isSolvedKnockoutsFresh(
   cached: CachedSolvedKnockouts | null,
   asOf: string,
   paramsKey: string,
-  nowMs: number,
 ): boolean {
-  if (!cached || cached.asOf !== asOf || cached.paramsKey !== paramsKey) return false;
-  const age = nowMs - cached.fetchedAt;
-  return age >= 0 && age < KO_CACHE_TTL_MS;
+  return cached !== null && cached.asOf === asOf && cached.paramsKey === paramsKey;
 }
 
 export function parseGermanNumber(raw: string): number | null {

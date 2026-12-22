@@ -690,13 +690,76 @@ button {
   gap: 6px;
 }
 
-.gate-diag {
+.gate-diag-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 10px;
+}
+
+.gate-diag-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 10px;
+  font-size: 11px;
+  min-width: 0;
+}
+
+.gate-diag-item--wide {
+  grid-column: 1 / -1;
+}
+
+.gate-diag-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--muted);
+  white-space: nowrap;
+}
+
+.gate-diag-value {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.info-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1px solid #3d444d;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.info-btn:active {
+  background: #1c222b;
+}
+
+.info-btn--active {
+  color: var(--text);
+  border-color: #388bfd;
+  background: rgba(56, 139, 253, 0.2);
+}
+
+.gate-info-box {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.gate-info-title {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .gate-control-row {
@@ -707,10 +770,13 @@ button {
 }
 
 .gate-control-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
-  min-width: 34px;
+  white-space: nowrap;
 }
 
 .gate-pills {

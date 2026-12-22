@@ -98,6 +98,61 @@ const VOL_STATE_LABELS: Record<VolState, string> = {
   spike: 'SPIKE',
 };
 
+type GateInfoKey =
+  | 'stretch20'
+  | 'stretch50'
+  | 'drawdown'
+  | 'volTrend'
+  | 'volatility'
+  | 'volRank'
+  | 'downUp'
+  | 'gap'
+  | 'targetP'
+  | 'financing';
+
+const GATE_INFO: Record<GateInfoKey, { title: string; text: string }> = {
+  stretch20: {
+    title: 'Stretch 20d',
+    text: 'Distance from 20-day EMA in volatility units. Beyond ±1.25 marks a stretched move.',
+  },
+  stretch50: {
+    title: 'Stretch 50d',
+    text: 'Distance from 50-day EMA in volatility units, showing medium-term extension.',
+  },
+  drawdown: {
+    title: '3M drawdown',
+    text: 'Drop from the highest closing price in the last 63 trading days (1 quarter).',
+  },
+  volTrend: {
+    title: 'Vol trend (5d/21d)',
+    text: '5-day vs. 21-day volatility. Above 1.05x means volatility is expanding.',
+  },
+  volatility: {
+    title: 'Volatility (1M / 1Q / 1Y)',
+    text: 'Annualized Yang–Zhang volatility over 21, 63, and 252 trading days.',
+  },
+  volRank: {
+    title: '1Y vol rank',
+    text: 'Percentile of current 21-day volatility over the last year. 80%+ is high.',
+  },
+  downUp: {
+    title: 'Down / Up vol',
+    text: 'Ratio of downside to upside volatility over 21 days. Above 1.0 means bigger drops.',
+  },
+  gap: {
+    title: 'Overnight gap',
+    text: 'Share of 21-day variance coming from overnight open-to-previous-close gaps.',
+  },
+  targetP: {
+    title: 'Target KO prob',
+    text: 'Target knockout probability for M1 barriers. Auto uses 5% calm, 2% rising/easing, 1% spike.',
+  },
+  financing: {
+    title: 'Financing rate',
+    text: 'Annual drift rate applied to KO barriers when estimating hit probabilities.',
+  },
+};
+
 function biasBadgeMeta(
   bias: DirectionBias,
   direction: Direction,
@@ -141,6 +196,7 @@ export function AnalysisView({
     loadSolverSettings(),
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeInfoKey, setActiveInfoKey] = useState<GateInfoKey | null>(null);
   const [copiedIsin, setCopiedIsin] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
 
@@ -237,7 +293,7 @@ export function AnalysisView({
   useEffect(() => {
     if (!stats || koBands.length === 0) return;
 
-    if (koRetryToken === 0 && isKnockoutsFresh(cachedKo, stats.asOf, Date.now())) {
+    if (koRetryToken === 0 && isKnockoutsFresh(cachedKo, stats.asOf)) {
       setKoLoading(false);
       setKoError(null);
       return;
@@ -272,10 +328,7 @@ export function AnalysisView({
       return;
     }
 
-    if (
-      m1RetryToken === 0 &&
-      isSolvedKnockoutsFresh(cachedM1Ko, stats.asOf, m1ParamsKey, Date.now())
-    ) {
+    if (m1RetryToken === 0 && isSolvedKnockoutsFresh(cachedM1Ko, stats.asOf, m1ParamsKey)) {
       setM1Loading(false);
       setM1Error(null);
       return;
@@ -373,20 +426,35 @@ export function AnalysisView({
     }
   }
 
-  function renderBandSlot(band: VolatilityBand, direction: Direction, spot: number) {
-    const cert = certsBySlot.get(`${direction}:${band.key}`);
-    if (!cert) {
-      return (
-        <div key={`${direction}:${band.key}`} class="ko-card ko-card--empty">
-          <span class="ko-band-tag">
-            <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[band.key] }} />
-            <span>{band.label}</span>
-          </span>
-          <span class="ko-spread">{koLoading ? 'Loading…' : 'No KO ≤ 1%'}</span>
-        </div>
-      );
-    }
+  function renderInfoButton(key: GateInfoKey) {
+    const isActive = activeInfoKey === key;
+    return (
+      <button
+        type="button"
+        class={`info-btn ${isActive ? 'info-btn--active' : ''}`}
+        aria-label={`About ${GATE_INFO[key].title}`}
+        onClick={() => setActiveInfoKey(isActive ? null : key)}
+      >
+        i
+      </button>
+    );
+  }
 
+  function renderKoCard({
+    key,
+    label,
+    dotColor,
+    cert,
+    spot,
+    probPct,
+  }: {
+    key: string;
+    label: string;
+    dotColor: string;
+    cert: KnockoutCert;
+    spot: number;
+    probPct?: number;
+  }) {
     const distPct = spot !== 0 ? ((cert.koBarrier - spot) / spot) * 100 : 0;
     const isCopied = copiedIsin === cert.isin;
     const dirClass = cert.direction === 'long' ? 'ko-card--long' : 'ko-card--short';
@@ -394,15 +462,15 @@ export function AnalysisView({
 
     return (
       <button
-        key={cert.isin}
+        key={key}
         type="button"
         class={`ko-card ${dirClass} ${copiedClass}`}
         onClick={() => void handleCopyIsin(cert.isin)}
       >
         <div class="ko-card-row">
           <span class="ko-band-tag">
-            <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[cert.bandKey] }} />
-            <span>{band.label}</span>
+            <span class="vol-dot" style={{ backgroundColor: dotColor }} />
+            <span>{label}</span>
             <span class="ko-leverage num">{cert.leverage.toFixed(1)}x</span>
           </span>
           <span class="ko-spread num">
@@ -419,8 +487,37 @@ export function AnalysisView({
           <span>Bid {formatEurPrice(cert.bid)}</span>
           <span>Ask {formatEurPrice(cert.ask)}</span>
         </div>
+        {probPct !== undefined && (
+          <div class="ko-card-row ko-price-row num">
+            <span>KO prob</span>
+            <span class="ko-prob">{probPct.toFixed(1)}%</span>
+          </div>
+        )}
       </button>
     );
+  }
+
+  function renderBandSlot(band: VolatilityBand, direction: Direction, spot: number) {
+    const cert = certsBySlot.get(`${direction}:${band.key}`);
+    if (!cert) {
+      return (
+        <div key={`${direction}:${band.key}`} class="ko-card ko-card--empty">
+          <span class="ko-band-tag">
+            <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[band.key] }} />
+            <span>{band.label}</span>
+          </span>
+          <span class="ko-spread">{koLoading ? 'Loading…' : 'No KO ≤ 1%'}</span>
+        </div>
+      );
+    }
+
+    return renderKoCard({
+      key: cert.isin,
+      label: band.label,
+      dotColor: BAND_COLORS[cert.bandKey],
+      cert,
+      spot,
+    });
   }
 
   function renderSolvedSlot(barrier: SolvedBarrier, spot: number) {
@@ -440,7 +537,6 @@ export function AnalysisView({
       );
     }
 
-    const distPct = spot !== 0 ? ((cert.koBarrier - spot) / spot) * 100 : 0;
     const actualProbPct =
       computeKnockoutProbability({
         spot,
@@ -450,41 +546,15 @@ export function AnalysisView({
         horizonDays: barrier.horizonDays,
         financingRate: barrier.financingRate,
       }) * 100;
-    const isCopied = copiedIsin === cert.isin;
-    const dirClass = cert.direction === 'long' ? 'ko-card--long' : 'ko-card--short';
-    const copiedClass = isCopied ? 'ko-card--copied' : '';
 
-    return (
-      <button
-        key={`m1:${cert.isin}:${barrier.key}`}
-        type="button"
-        class={`ko-card ${dirClass} ${copiedClass}`}
-        onClick={() => void handleCopyIsin(cert.isin)}
-      >
-        <div class="ko-card-row">
-          <span class="ko-band-tag">
-            <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[barrier.key] }} />
-            <span>{barrier.label}</span>
-            <span class="ko-leverage num">{cert.leverage.toFixed(1)}x</span>
-          </span>
-          <span class="ko-spread num">
-            <span class="ko-issuer">{cert.issuer}</span> {cert.spreadPct.toFixed(2)}%
-          </span>
-        </div>
-        <div class="ko-card-row">
-          <span class="ko-barrier num">
-            KO {formatPrice(cert.koBarrier, symbolDef.decimals)}
-          </span>
-          <span class="ko-distance num">{formatSignedPct(distPct)}</span>
-        </div>
-        <div class="ko-card-row ko-price-row num">
-          <span>
-            {formatEurPrice(cert.bid)} / {formatEurPrice(cert.ask)}
-          </span>
-          <span class="ko-prob">P {actualProbPct.toFixed(1)}%</span>
-        </div>
-      </button>
-    );
+    return renderKoCard({
+      key: `m1:${cert.isin}:${barrier.key}`,
+      label: barrier.label,
+      dotColor: BAND_COLORS[barrier.key],
+      cert,
+      spot,
+      probPct: actualProbPct,
+    });
   }
 
   function renderColumnHeaderBadge(direction: Direction) {
@@ -614,7 +684,12 @@ export function AnalysisView({
                   type="button"
                   class="gate-strip"
                   aria-expanded={drawerOpen}
-                  onClick={() => setDrawerOpen((open) => !open)}
+                  onClick={() =>
+                    setDrawerOpen((open) => {
+                      if (open) setActiveInfoKey(null);
+                      return !open;
+                    })
+                  }
                 >
                   <span class={`gate-pill ${STRETCH_META[marketCtx.stretchState].toneClass}`}>
                     {STRETCH_META[marketCtx.stretchState].label}
@@ -637,22 +712,70 @@ export function AnalysisView({
 
                 {drawerOpen && (
                   <div class="gate-drawer">
-                    <div class="gate-diag num">
-                      <span>z20 {formatSignedNumber(marketCtx.z20)}</span>
-                      <span>z50 {formatSignedNumber(marketCtx.z50)}</span>
-                      <span>DD63 {formatSignedPct(marketCtx.dd63Pct, 1)}</span>
-                      <span>5d/21d {marketCtx.volAccel.toFixed(2)}x</span>
+                    <div class="gate-diag-grid num">
+                      <div class="gate-diag-item">
+                        <span class="gate-diag-label">
+                          Stretch 20d {renderInfoButton('stretch20')}
+                        </span>
+                        <span class="gate-diag-value">{formatSignedNumber(marketCtx.z20)}</span>
+                      </div>
+                      <div class="gate-diag-item">
+                        <span class="gate-diag-label">
+                          Stretch 50d {renderInfoButton('stretch50')}
+                        </span>
+                        <span class="gate-diag-value">{formatSignedNumber(marketCtx.z50)}</span>
+                      </div>
+                      <div class="gate-diag-item">
+                        <span class="gate-diag-label">
+                          3M drawdown {renderInfoButton('drawdown')}
+                        </span>
+                        <span class="gate-diag-value">{formatSignedPct(marketCtx.dd63Pct, 1)}</span>
+                      </div>
+                      <div class="gate-diag-item">
+                        <span class="gate-diag-label">
+                          Vol trend {renderInfoButton('volTrend')}
+                        </span>
+                        <span class="gate-diag-value">{marketCtx.volAccel.toFixed(2)}x</span>
+                      </div>
+                      <div class="gate-diag-item gate-diag-item--wide">
+                        <span class="gate-diag-label">
+                          Volatility (1M / 1Q / 1Y) {renderInfoButton('volatility')}
+                        </span>
+                        <span class="gate-diag-value">
+                          {(marketCtx.yzVol1m * 100).toFixed(1)}% /{' '}
+                          {(marketCtx.yzVol1q * 100).toFixed(1)}% /{' '}
+                          {(marketCtx.yzVol1y * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div class="gate-diag-item">
+                        <span class="gate-diag-label">
+                          1Y vol rank {renderInfoButton('volRank')}
+                        </span>
+                        <span class="gate-diag-value">{Math.round(marketCtx.volPct1y)}%</span>
+                      </div>
+                      <div class="gate-diag-item">
+                        <span class="gate-diag-label">
+                          Down / Up vol {renderInfoButton('downUp')}
+                        </span>
+                        <span class="gate-diag-value">{marketCtx.downUpRatio.toFixed(2)}</span>
+                      </div>
+                      <div class="gate-diag-item">
+                        <span class="gate-diag-label">
+                          Overnight gap {renderInfoButton('gap')}
+                        </span>
+                        <span class="gate-diag-value">{Math.round(marketCtx.gapShare * 100)}%</span>
+                      </div>
                     </div>
-                    <div class="gate-diag num">
-                      <span>1M {(marketCtx.yzVol1m * 100).toFixed(1)}%</span>
-                      <span>1Q {(marketCtx.yzVol1q * 100).toFixed(1)}%</span>
-                      <span>1Y {(marketCtx.yzVol1y * 100).toFixed(1)}%</span>
-                      <span>p{Math.round(marketCtx.volPct1y)}</span>
-                      <span>σ-/σ+ {marketCtx.downUpRatio.toFixed(2)}</span>
-                      <span>gap {Math.round(marketCtx.gapShare * 100)}%</span>
-                    </div>
+                    {activeInfoKey && (
+                      <div class="gate-info-box" role="note">
+                        <strong class="gate-info-title">{GATE_INFO[activeInfoKey].title}:</strong>{' '}
+                        {GATE_INFO[activeInfoKey].text}
+                      </div>
+                    )}
                     <div class="gate-control-row">
-                      <span class="gate-control-label">p*</span>
+                      <span class="gate-control-label">
+                        Target KO prob {renderInfoButton('targetP')}
+                      </span>
                       <div class="gate-pills">
                         {TARGET_P_OPTIONS.map((opt) => (
                           <button
@@ -669,7 +792,9 @@ export function AnalysisView({
                       </div>
                     </div>
                     <div class="gate-control-row">
-                      <span class="gate-control-label">r_fin</span>
+                      <span class="gate-control-label">
+                        Financing rate {renderInfoButton('financing')}
+                      </span>
                       <div class="gate-pills">
                         {FINANCING_OPTIONS.map((opt) => (
                           <button
