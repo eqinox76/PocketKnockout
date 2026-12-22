@@ -115,6 +115,22 @@ export interface MarketContext {
   longBias: DirectionBias;
 }
 
+export interface MarketSignalMarker {
+  time: string;
+  direction: Direction;
+}
+
+export interface StretchBandPoint {
+  time: string;
+  low: number;
+  high: number;
+}
+
+export interface MarketHistory {
+  markers: MarketSignalMarker[];
+  stretchBands: StretchBandPoint[];
+}
+
 export interface SolvedBarrier {
   key: BarrierHorizonKey;
   label: '1M' | '1Q';

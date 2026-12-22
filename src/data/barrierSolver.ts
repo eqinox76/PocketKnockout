@@ -4,7 +4,10 @@ import type {
   Direction,
   DirectionBias,
   MarketContext,
+  MarketHistory,
+  MarketSignalMarker,
   SolvedBarrier,
+  StretchBandPoint,
   StretchState,
   TargetPMode,
   VolState,
@@ -83,13 +86,63 @@ function sampleVariance(values: readonly number[]): number {
   return sqDiffSum / (n - 1);
 }
 
+interface YzPair {
+  o: number;
+  u: number;
+  h: number;
+  l: number;
+}
+
+function computeYangZhangFromPairs(
+  pairs: readonly YzPair[],
+  endExclusive: number,
+  windowDays: number,
+): { vol: number; gapShare: number } {
+  const start = Math.max(0, endExclusive - windowDays);
+  const n = endExclusive - start;
+  if (n < 2) return { vol: 0, gapShare: 0 };
+
+  let sumO = 0;
+  let sumC = 0;
+  let rsSum = 0;
+  for (let i = start; i < endExclusive; i += 1) {
+    const { o, u, h, l } = pairs[i];
+    sumO += o;
+    sumC += u;
+    rsSum += h * (h - u) + l * (l - u);
+  }
+  const meanO = sumO / n;
+  const meanC = sumC / n;
+
+  let sqO = 0;
+  let sqC = 0;
+  for (let i = start; i < endExclusive; i += 1) {
+    const dO = pairs[i].o - meanO;
+    const dC = pairs[i].u - meanC;
+    sqO += dO * dO;
+    sqC += dC * dC;
+  }
+
+  const sigmaO2 = sqO / (n - 1);
+  const sigmaC2 = sqC / (n - 1);
+  const sigmaRs2 = rsSum / n;
+  const k = 0.34 / (1.34 + (n + 1) / (n - 1));
+  const dailyVar = Math.max(0, sigmaO2 + k * sigmaC2 + (1 - k) * sigmaRs2);
+  const gapShare = dailyVar > 0 ? Math.min(1, Math.max(0, sigmaO2 / dailyVar)) : 0;
+
+  return {
+    vol: Math.sqrt(dailyVar * TRADING_DAYS_PER_YEAR),
+    gapShare,
+  };
+}
+
 function computeYangZhangStats(
   candles: readonly Candle[],
   windowDays: number,
 ): { vol: number; gapShare: number } {
   if (candles.length < 3 || windowDays < 2) return { vol: 0, gapShare: 0 };
 
-  const pairs: { o: number; u: number; h: number; l: number }[] = [];
+  const pairs: YzPair[] = [];
   for (let i = 1; i < candles.length; i += 1) {
     const prev = candles[i - 1];
     const curr = candles[i];
@@ -109,32 +162,7 @@ function computeYangZhangStats(
     }
   }
 
-  const slice = pairs.slice(-windowDays);
-  const n = slice.length;
-  if (n < 2) return { vol: 0, gapShare: 0 };
-
-  const overnightReturns = new Array<number>(n);
-  const openToCloseReturns = new Array<number>(n);
-  let rsSum = 0;
-
-  for (let i = 0; i < n; i += 1) {
-    const { o, u, h, l } = slice[i];
-    overnightReturns[i] = o;
-    openToCloseReturns[i] = u;
-    rsSum += h * (h - u) + l * (l - u);
-  }
-
-  const sigmaO2 = sampleVariance(overnightReturns);
-  const sigmaC2 = sampleVariance(openToCloseReturns);
-  const sigmaRs2 = rsSum / n;
-  const k = 0.34 / (1.34 + (n + 1) / (n - 1));
-  const dailyVar = Math.max(0, sigmaO2 + k * sigmaC2 + (1 - k) * sigmaRs2);
-  const gapShare = dailyVar > 0 ? Math.min(1, Math.max(0, sigmaO2 / dailyVar)) : 0;
-
-  return {
-    vol: Math.sqrt(dailyVar * TRADING_DAYS_PER_YEAR),
-    gapShare,
-  };
+  return computeYangZhangFromPairs(pairs, pairs.length, windowDays);
 }
 
 /**
@@ -358,17 +386,7 @@ export function computeMarketContext(candles: readonly Candle[]): MarketContext 
 
   const volAccel = yzVol5d / yzVol1m;
   const volPct1y = computeVolPercentile1y(logReturns, 21);
-  const volExpanding = volAccel > VOL_ACCEL_EXPANDING;
-  const volHigh = volPct1y >= VOL_HIGH_PERCENTILE;
-
-  const volState: VolState =
-    volExpanding && volHigh
-      ? 'spike'
-      : volExpanding
-        ? 'rising'
-        : volHigh
-          ? 'easing'
-          : 'calm';
+  const volState = classifyVolState(volAccel, volPct1y);
 
   const autoTargetP: 0.05 | 0.02 | 0.01 =
     volState === 'spike'
@@ -384,8 +402,8 @@ export function computeMarketContext(candles: readonly Candle[]): MarketContext 
   const sqrtYear = Math.sqrt(TRADING_DAYS_PER_YEAR);
   const dailyVol21 = yzVol1m / sqrtYear;
   const dailyVol63 = yzVol1q / sqrtYear;
-  const z20 = Math.log(spot / ema20) / (dailyVol21 * Math.sqrt(EMA_SHORT_DAYS));
-  const z50 = Math.log(spot / ema50) / (dailyVol63 * Math.sqrt(EMA_LONG_DAYS));
+  const z20 = Math.log(spot / ema20) / (dailyVol21 * EMA_SHORT_NOISE_SCALE);
+  const z50 = Math.log(spot / ema50) / (dailyVol63 * EMA_LONG_NOISE_SCALE);
 
   const stretchState: StretchState =
     z20 <= -STRETCH_Z_THRESHOLD ? 'low' : z20 >= STRETCH_Z_THRESHOLD ? 'high' : 'mid';
@@ -409,20 +427,7 @@ export function computeMarketContext(candles: readonly Candle[]): MarketContext 
   }
 
   const downUpRatio = computeDownUpRatio(logReturns, 21);
-
-  const longBias: DirectionBias =
-    stretchState === 'high' || volState === 'spike' || volState === 'rising'
-      ? 'trim'
-      : stretchState === 'low'
-        ? 'fav'
-        : 'neut';
-
-  const shortBias: DirectionBias =
-    (stretchState === 'low' && volState !== 'spike') || volState === 'easing'
-      ? 'trim'
-      : stretchState === 'high' && (volState !== 'calm' || (sma200Pct !== null && sma200Pct < 0))
-        ? 'fav'
-        : 'neut';
+  const { longBias, shortBias } = classifyBiases(stretchState, volState, sma200Pct);
 
   return {
     asOf: last.time,
@@ -445,6 +450,168 @@ export function computeMarketContext(candles: readonly Candle[]): MarketContext 
     shortBias,
     longBias,
   };
+}
+
+const EMA_SHORT_NOISE_SCALE = (EMA_SHORT_DAYS - 1) / (2 * Math.sqrt(EMA_SHORT_DAYS));
+const EMA_LONG_NOISE_SCALE = (EMA_LONG_DAYS - 1) / (2 * Math.sqrt(EMA_LONG_DAYS));
+
+function classifyVolState(volAccel: number, volPct1y: number): VolState {
+  const volExpanding = volAccel > VOL_ACCEL_EXPANDING;
+  const volHigh = volPct1y >= VOL_HIGH_PERCENTILE;
+  return volExpanding && volHigh
+    ? 'spike'
+    : volExpanding
+      ? 'rising'
+      : volHigh
+        ? 'easing'
+        : 'calm';
+}
+
+function classifyBiases(
+  stretchState: StretchState,
+  volState: VolState,
+  sma200Pct: number | null,
+): { longBias: DirectionBias; shortBias: DirectionBias } {
+  const longBias: DirectionBias =
+    stretchState === 'high' || volState === 'spike'
+      ? 'trim'
+      : stretchState === 'low'
+        ? 'fav'
+        : 'neut';
+
+  const shortBias: DirectionBias =
+    (stretchState === 'low' && volState !== 'spike') || volState === 'easing'
+      ? 'trim'
+      : stretchState === 'high' && (volState !== 'calm' || (sma200Pct !== null && sma200Pct < 0))
+        ? 'fav'
+        : 'neut';
+
+  return { longBias, shortBias };
+}
+
+/**
+ * Computes rolling z20 = ±1.25 stretch envelope and historical FAV signal markers
+ * in a single fast pass over daily candles.
+ */
+export function computeMarketHistory(candles: readonly Candle[]): MarketHistory {
+  if (candles.length < MIN_CONTEXT_CANDLES) {
+    return { markers: [], stretchBands: [] };
+  }
+
+  const validCandles: Candle[] = [];
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    if (
+      isPositiveFinite(c.open) &&
+      isPositiveFinite(c.high) &&
+      isPositiveFinite(c.low) &&
+      isPositiveFinite(c.close)
+    ) {
+      validCandles.push(c);
+    }
+  }
+  const n = validCandles.length;
+  if (n < MIN_CONTEXT_CANDLES) {
+    return { markers: [], stretchBands: [] };
+  }
+
+  const pairs = new Array<YzPair>(n - 1);
+  const logReturns = new Array<number>(n - 1);
+  for (let i = 1; i < n; i += 1) {
+    const prev = validCandles[i - 1];
+    const curr = validCandles[i];
+    pairs[i - 1] = {
+      o: Math.log(curr.open / prev.close),
+      u: Math.log(curr.close / curr.open),
+      h: Math.log(curr.high / curr.open),
+      l: Math.log(curr.low / curr.open),
+    };
+    logReturns[i - 1] = Math.log(curr.close / prev.close);
+  }
+
+  // Rolling 21-day close-to-close return variance for 1Y percentile rank
+  const volWin = 21;
+  const var21 = new Array<number>(n - 1).fill(0);
+  for (let rEnd = volWin; rEnd <= logReturns.length; rEnd += 1) {
+    let sum = 0;
+    for (let j = rEnd - volWin; j < rEnd; j += 1) sum += logReturns[j];
+    const mean = sum / volWin;
+    let sq = 0;
+    for (let j = rEnd - volWin; j < rEnd; j += 1) {
+      const d = logReturns[j] - mean;
+      sq += d * d;
+    }
+    var21[rEnd - 1] = sq / (volWin - 1);
+  }
+
+  const markers: MarketSignalMarker[] = [];
+  const stretchBands: StretchBandPoint[] = [];
+  const sqrtYear = Math.sqrt(TRADING_DAYS_PER_YEAR);
+  const alpha20 = 2 / (EMA_SHORT_DAYS + 1);
+
+  let ema20 = 0;
+  let sma200Sum = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    const close = validCandles[i].close;
+    sma200Sum += close;
+    if (i >= SMA_REGIME_DAYS) {
+      sma200Sum -= validCandles[i - SMA_REGIME_DAYS].close;
+    }
+
+    if (i < EMA_SHORT_DAYS - 1) {
+      ema20 += close;
+      continue;
+    }
+    if (i === EMA_SHORT_DAYS - 1) {
+      ema20 = (ema20 + close) / EMA_SHORT_DAYS;
+    } else {
+      ema20 = close * alpha20 + ema20 * (1 - alpha20);
+    }
+
+    if (i < MIN_CONTEXT_CANDLES - 1) continue;
+
+    const yzVol5d = computeYangZhangFromPairs(pairs, i, 5).vol;
+    const yzVol1m = computeYangZhangFromPairs(pairs, i, 21).vol;
+    if (!isPositiveFinite(yzVol1m)) continue;
+
+    const halfWidth = STRETCH_Z_THRESHOLD * (yzVol1m / sqrtYear) * EMA_SHORT_NOISE_SCALE;
+    const lowBand = ema20 * Math.exp(-halfWidth);
+    const highBand = ema20 * Math.exp(halfWidth);
+    const time = validCandles[i].time;
+    stretchBands.push({ time, low: lowBand, high: highBand });
+
+    // Compute 1Y percentile of current 21d variance
+    const rIdx = i - 1;
+    const rankStart = Math.max(volWin - 1, rIdx - (VOL_RANK_WINDOW - 1));
+    const currentVar = var21[rIdx];
+    let countLt = 0;
+    let countEq = 0;
+    const rankCount = rIdx - rankStart + 1;
+    for (let j = rankStart; j <= rIdx; j += 1) {
+      if (var21[j] < currentVar) countLt += 1;
+      else if (var21[j] === currentVar) countEq += 1;
+    }
+    const volPct1y = ((countLt + 0.5 * countEq) / rankCount) * 100;
+    const volState = classifyVolState(yzVol5d / yzVol1m, volPct1y);
+
+    const z20 = Math.log(close / ema20) / ((yzVol1m / sqrtYear) * EMA_SHORT_NOISE_SCALE);
+    const stretchState: StretchState =
+      z20 <= -STRETCH_Z_THRESHOLD ? 'low' : z20 >= STRETCH_Z_THRESHOLD ? 'high' : 'mid';
+    const sma200Pct =
+      i >= SMA_REGIME_DAYS - 1
+        ? ((close - sma200Sum / SMA_REGIME_DAYS) / (sma200Sum / SMA_REGIME_DAYS)) * 100
+        : null;
+
+    const { longBias, shortBias } = classifyBiases(stretchState, volState, sma200Pct);
+    if (longBias === 'fav') {
+      markers.push({ time, direction: 'long' });
+    } else if (shortBias === 'fav') {
+      markers.push({ time, direction: 'short' });
+    }
+  }
+
+  return { markers, stretchBands };
 }
 
 export function resolveEffectiveTargetP(

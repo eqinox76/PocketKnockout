@@ -10,6 +10,7 @@ import {
   nextResolutionForSpan,
   pickInitialResolution,
   sampleWeeklyLinePoints,
+  sampleWeeklyMarkers,
   zoomLogicalRange,
 } from '../src/data/candles.ts';
 import type { Candle } from '../src/types.ts';
@@ -184,4 +185,17 @@ test('computeSmaSeries and sampleWeeklyLinePoints align with ISO week timestamps
     { time: '2026-12-09', value: 20 },
     { time: '2026-12-14', value: 40 },
   ]);
+
+  const weekly = aggregateWeeklyCandles(daily);
+  assert.deepEqual(
+    sampleWeeklyMarkers(weekly, [
+      { time: '2026-12-08', direction: 'long' },
+      { time: '2026-12-09', direction: 'long' },
+      { time: '2026-12-15', direction: 'short' },
+    ]),
+    [
+      { time: '2026-12-07', direction: 'long' },
+      { time: '2026-12-14', direction: 'short' },
+    ],
+  );
 });

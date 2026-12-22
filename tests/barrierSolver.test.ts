@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   computeKnockoutProbability,
   computeMarketContext,
+  computeMarketHistory,
   computeYangZhangVol,
   normalCdf,
   resolveEffectiveTargetP,
@@ -416,4 +417,40 @@ test('computeMarketContext classifies stretch, vol state, tail risk, and biases'
   assert.ok(solvedLong[1].barrier < solvedLong[0].barrier);
   assert.ok(solvedLong[0].terminalBarrier > solvedLong[0].barrier);
   assert.ok(solvedLong[1].terminalBarrier > solvedLong[1].barrier);
+});
+
+test('computeMarketHistory emits stretch bands and matches computeMarketContext FAV signals', () => {
+  assert.deepEqual(computeMarketHistory(makeRegimeCandles(50, 0, 0.008, 1)), {
+    markers: [],
+    stretchBands: [],
+  });
+
+  // Build candles with a clear non-spike selloff at the end
+  const candles = makeRegimeCandles(280, 0, 0.006, 1.0);
+  let lastClose = candles[candles.length - 16].close;
+  for (let i = candles.length - 15; i < candles.length; i += 1) {
+    const open = lastClose;
+    const close = open * Math.exp(-0.015);
+    candles[i] = {
+      time: candles[i].time,
+      open,
+      high: open * 1.002,
+      low: close * 0.998,
+      close,
+    };
+    lastClose = close;
+  }
+
+  const history = computeMarketHistory(candles);
+  assert.equal(history.stretchBands.length, candles.length - 63);
+  for (const band of history.stretchBands) {
+    assert.ok(band.low < band.high);
+  }
+
+  const lastCtx = computeMarketContext(candles)!;
+  assert.equal(lastCtx.longBias, 'fav');
+  const lastMarker = history.markers[history.markers.length - 1];
+  assert.ok(lastMarker);
+  assert.equal(lastMarker.time, candles[candles.length - 1].time);
+  assert.equal(lastMarker.direction, 'long');
 });

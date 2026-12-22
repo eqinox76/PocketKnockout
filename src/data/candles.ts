@@ -249,3 +249,32 @@ export function sampleWeeklyLinePoints(points: readonly LinePoint[]): LinePoint[
   return result;
 }
 
+/**
+ * Maps daily signal markers onto weekly candle timestamps by ISO week,
+ * deduplicating same-direction markers within the same week.
+ */
+export function sampleWeeklyMarkers(
+  weeklyCandles: readonly { time: string }[],
+  dailyMarkers: readonly { time: string; direction: 'long' | 'short' }[],
+): { time: string; direction: 'long' | 'short' }[] {
+  if (weeklyCandles.length === 0 || dailyMarkers.length === 0) return [];
+
+  const weekToCandleTime = new Map<string, string>();
+  for (const c of weeklyCandles) {
+    weekToCandleTime.set(getIsoWeekKey(c.time), c.time);
+  }
+
+  const seen = new Set<string>();
+  const result: { time: string; direction: 'long' | 'short' }[] = [];
+  for (const m of dailyMarkers) {
+    const candleTime = weekToCandleTime.get(getIsoWeekKey(m.time));
+    if (!candleTime) continue;
+    const key = `${candleTime}:${m.direction}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ time: candleTime, direction: m.direction });
+  }
+  return result;
+}
+
+
