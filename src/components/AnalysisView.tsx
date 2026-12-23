@@ -472,6 +472,7 @@ export function AnalysisView({
       isin: pos.isin,
       direction: cert.direction,
       koBarrier: cert.koBarrier,
+      buyDate: pos.buyDate,
       financingRate: solverSettings.financingRate,
       prob1mPct,
       prob1qPct,

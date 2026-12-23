@@ -277,4 +277,43 @@ export function sampleWeeklyMarkers(
   return result;
 }
 
+/**
+ * Finds the daily candle time matching a buy date, snapping weekends,
+ * holidays, or post-EOD dates back to the latest candle on or before buyDate.
+ */
+export function findDailyCandleTime(
+  candles: readonly { time: string }[],
+  buyDate: string,
+): string | null {
+  if (candles.length === 0 || buyDate < candles[0].time) return null;
 
+  let lo = 0;
+  let hi = candles.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (candles[mid].time <= buyDate) lo = mid;
+    else hi = mid - 1;
+  }
+
+  return candles[lo].time;
+}
+
+/**
+ * Finds the weekly candle time matching a buy date, checking the same ISO week
+ * first (for Monday holidays where the week's bar starts Tuesday).
+ */
+export function findWeeklyCandleTime(
+  weeklyCandles: readonly { time: string }[],
+  buyDate: string,
+): string | null {
+  if (weeklyCandles.length === 0) return null;
+
+  const targetWeek = getIsoWeekKey(buyDate);
+  for (const candle of weeklyCandles) {
+    if (getIsoWeekKey(candle.time) === targetWeek) {
+      return candle.time;
+    }
+  }
+
+  return findDailyCandleTime(weeklyCandles, buyDate);
+}

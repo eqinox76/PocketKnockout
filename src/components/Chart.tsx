@@ -19,6 +19,8 @@ import {
   aggregateWeeklyCandles,
   buildTimeline,
   computeSmaSeries,
+  findDailyCandleTime,
+  findWeeklyCandleTime,
   logicalSpanDays,
   mapLogicalRange,
   nextResolutionForSpan,
@@ -67,6 +69,7 @@ export interface SelectedPositionChart {
   isin: string;
   direction: Direction;
   koBarrier: number;
+  buyDate: string;
   financingRate: number;
   prob1mPct: number | null;
   prob1qPct: number | null;
@@ -126,6 +129,28 @@ function buildActiveBarrierSpecs(
     ];
   }
   return buildBarrierSpecs(barriers, asOf, dailyFanPoints, activeFanPoints);
+}
+
+function buildPositionBuyMarkers(
+  candles: readonly { time: string }[],
+  selectedPosition: SelectedPositionChart,
+  resolution: CandleResolution,
+): SeriesMarker<Time>[] {
+  const time =
+    resolution === '1w'
+      ? findWeeklyCandleTime(candles, selectedPosition.buyDate)
+      : findDailyCandleTime(candles, selectedPosition.buyDate);
+  if (!time) return [];
+  return [
+    {
+      time: time as Time,
+      position: selectedPosition.direction === 'long' ? 'belowBar' : 'aboveBar',
+      shape: selectedPosition.direction === 'long' ? 'arrowUp' : 'arrowDown',
+      color: DIRECTION_COLORS[selectedPosition.direction],
+      text: 'BUY',
+      size: 2,
+    },
+  ];
 }
 
 function toMedianLineData(points: readonly FanPoint[]) {
@@ -353,7 +378,12 @@ export function Chart({
           targetRes === '1w' ? weeklyStretchLowRef.current : dailyStretchLowRef.current;
         const nextStretchHigh =
           targetRes === '1w' ? weeklyStretchHighRef.current : dailyStretchHighRef.current;
-        const nextMarkers = targetRes === '1w' ? weeklyMarkersRef.current : dailyMarkersRef.current;
+        const nextMarkers =
+          selectedPositionRef.current !== null
+            ? buildPositionBuyMarkers(nextCandles, selectedPositionRef.current, targetRes)
+            : targetRes === '1w'
+              ? weeklyMarkersRef.current
+              : dailyMarkersRef.current;
         const nextFan = targetRes === '1w' ? weeklyFanRef.current : dailyFanRef.current;
         series.setData([...nextCandles]);
         smaSeries.setData([...nextSma]);
@@ -629,7 +659,12 @@ export function Chart({
         const activeSma = initial === '1w' ? weeklySma200 : dailySma200;
         const activeStretchLow = initial === '1w' ? weeklyStretchLow : dailyStretchLow;
         const activeStretchHigh = initial === '1w' ? weeklyStretchHigh : dailyStretchHigh;
-        const activeMarkers = initial === '1w' ? weeklyMarkers : dailyMarkers;
+        const activeMarkers =
+          selectedPositionRef.current !== null
+            ? buildPositionBuyMarkers(data, selectedPositionRef.current, initial)
+            : initial === '1w'
+              ? weeklyMarkers
+              : dailyMarkers;
         const activeFan = initial === '1w' ? weeklyFanPoints : fanPoints;
         series.setData([...data]);
         smaSeries.setData([...activeSma]);
@@ -661,7 +696,12 @@ export function Chart({
       resolutionRef.current === '1w' ? weeklyStretchLow : dailyStretchLow;
     const activeStretchHigh =
       resolutionRef.current === '1w' ? weeklyStretchHigh : dailyStretchHigh;
-    const activeMarkers = resolutionRef.current === '1w' ? weeklyMarkers : dailyMarkers;
+    const activeMarkers =
+      selectedPositionRef.current !== null
+        ? buildPositionBuyMarkers(activeData, selectedPositionRef.current, resolutionRef.current)
+        : resolutionRef.current === '1w'
+          ? weeklyMarkers
+          : dailyMarkers;
     const activeFan = resolutionRef.current === '1w' ? weeklyFanPoints : fanPoints;
     series.setData([...activeData]);
     smaSeries.setData([...activeSma]);
@@ -704,11 +744,19 @@ export function Chart({
     selectedPositionRef.current = selectedPosition;
 
     const series = seriesRef.current;
+    const markersPlugin = markersPluginRef.current;
     const smaSeries = smaSeriesRef.current;
     const stretchLowSeries = stretchLowSeriesRef.current;
     const stretchHighSeries = stretchHighSeriesRef.current;
     const barrierPrimitive = barrierPrimitiveRef.current;
-    if (!series || !smaSeries || !stretchLowSeries || !stretchHighSeries || !barrierPrimitive) {
+    if (
+      !series ||
+      !markersPlugin ||
+      !smaSeries ||
+      !stretchLowSeries ||
+      !stretchHighSeries ||
+      !barrierPrimitive
+    ) {
       return;
     }
 
@@ -717,7 +765,15 @@ export function Chart({
     stretchLowSeries.applyOptions({ visible: showNormal });
     stretchHighSeries.applyOptions({ visible: showNormal });
 
-    const activeFan = resolutionRef.current === '1w' ? weeklyFanPoints : fanPoints;
+    const activeRes = resolutionRef.current;
+    const activeCandles = activeRes === '1w' ? weeklyRef.current : dailyRef.current;
+    markersPlugin.setMarkers(
+      selectedPosition !== null
+        ? buildPositionBuyMarkers(activeCandles, selectedPosition, activeRes)
+        : [...(activeRes === '1w' ? weeklyMarkersRef.current : dailyMarkersRef.current)],
+    );
+
+    const activeFan = activeRes === '1w' ? weeklyFanPoints : fanPoints;
     barrierPrimitive.setBarriers(
       buildActiveBarrierSpecs(
         solvedBarriers,

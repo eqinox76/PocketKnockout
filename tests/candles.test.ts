@@ -5,6 +5,8 @@ import {
   buildTimeline,
   calendarSpanDays,
   computeSmaSeries,
+  findDailyCandleTime,
+  findWeeklyCandleTime,
   logicalSpanDays,
   mapLogicalRange,
   nextResolutionForSpan,
@@ -199,3 +201,43 @@ test('computeSmaSeries and sampleWeeklyLinePoints align with ISO week timestamps
     ],
   );
 });
+
+test('findDailyCandleTime and findWeeklyCandleTime map buy dates accurately', () => {
+  const daily = [
+    { time: '2026-12-07' }, // Mon
+    { time: '2026-12-08' }, // Tue
+    { time: '2026-12-11' }, // Fri
+    { time: '2026-12-15' }, // Tue (Mon 2026-12-14 holiday)
+    { time: '2026-12-18' }, // Fri
+  ];
+
+  // Empty & before range
+  assert.equal(findDailyCandleTime([], '2026-12-08'), null);
+  assert.equal(findDailyCandleTime(daily, '2026-12-06'), null);
+
+  // Exact match
+  assert.equal(findDailyCandleTime(daily, '2026-12-08'), '2026-12-08');
+  assert.equal(findDailyCandleTime(daily, '2026-12-07'), '2026-12-07');
+
+  // Weekend / holiday snap back to preceding trading bar
+  assert.equal(findDailyCandleTime(daily, '2026-12-12'), '2026-12-11'); // Sat
+  assert.equal(findDailyCandleTime(daily, '2026-12-14'), '2026-12-11'); // Mon holiday
+
+  // Post-EOD date snaps to latest candle
+  assert.equal(findDailyCandleTime(daily, '2026-12-23'), '2026-12-18');
+
+  const weekly = [
+    { time: '2026-12-07' }, // Week of Mon 2026-12-07
+    { time: '2026-12-15' }, // Week of Mon 2026-12-14 (Monday holiday)
+  ];
+
+  assert.equal(findWeeklyCandleTime([], '2026-12-08'), null);
+  assert.equal(findWeeklyCandleTime(weekly, '2026-12-06'), null);
+  assert.equal(findWeeklyCandleTime(weekly, '2026-12-09'), '2026-12-07');
+  // Monday holiday in the same ISO week matches Tuesday's weekly bar
+  assert.equal(findWeeklyCandleTime(weekly, '2026-12-14'), '2026-12-15');
+  assert.equal(findWeeklyCandleTime(weekly, '2026-12-18'), '2026-12-15');
+  // Post-EOD date snaps to latest weekly bar
+  assert.equal(findWeeklyCandleTime(weekly, '2026-12-23'), '2026-12-15');
+});
+
