@@ -29,10 +29,6 @@ function getIsoWeekKey(isoDate: string): string {
   return monday.toISOString().slice(0, 10);
 }
 
-export function calendarSpanDays(fromIso: string, toIso: string): number {
-  return Math.max(0, (parseIsoDateUtcMs(toIso) - parseIsoDateUtcMs(fromIso)) / MS_PER_DAY);
-}
-
 export function logicalSpanDays(range: LogicalTimeRange, resolution: CandleResolution): number {
   return Math.max(0, (range.to - range.from) * DAYS_PER_BAR[resolution]);
 }
@@ -147,10 +143,24 @@ export function zoomLogicalRange(
   };
 }
 
-export function pickInitialResolution(candles: readonly Candle[]): CandleResolution {
-  if (candles.length < 2) return '1d';
-  const span = calendarSpanDays(candles[0].time, candles[candles.length - 1].time);
-  return span > SWITCH_TO_WEEKLY_DAYS ? '1w' : '1d';
+const INITIAL_DAILY_PAST_BARS = 75;
+const INITIAL_DAILY_FUTURE_BARS = 68;
+const INITIAL_DAILY_EMPTY_MARGIN_BARS = 5;
+
+export function buildInitialDailyRange(
+  candleCount: number,
+  timelineLength: number,
+): LogicalTimeRange {
+  const spotIdx = Math.max(0, candleCount - 1);
+  const futureBars = Math.max(0, timelineLength - 1 - spotIdx);
+  const rightBars =
+    futureBars > 0
+      ? Math.min(futureBars, INITIAL_DAILY_FUTURE_BARS)
+      : INITIAL_DAILY_EMPTY_MARGIN_BARS;
+  return {
+    from: Math.max(0, spotIdx - INITIAL_DAILY_PAST_BARS),
+    to: spotIdx + rightBars,
+  };
 }
 
 export function nextResolutionForSpan(

@@ -2,15 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   aggregateWeeklyCandles,
+  buildInitialDailyRange,
   buildTimeline,
-  calendarSpanDays,
   computeSmaSeries,
   findDailyCandleTime,
   findWeeklyCandleTime,
   logicalSpanDays,
   mapLogicalRange,
   nextResolutionForSpan,
-  pickInitialResolution,
   sampleWeeklyLinePoints,
   sampleWeeklyMarkers,
   zoomLogicalRange,
@@ -36,28 +35,21 @@ test('aggregateWeeklyCandles groups trading days by ISO week with accurate OHLC'
   assert.deepEqual(aggregateWeeklyCandles([]), []);
 });
 
-test('resolution helpers pick weekly for 5Y and switch with hysteresis on zoom', () => {
-  assert.equal(calendarSpanDays('2026-01-01', '2026-12-31'), 364);
-  assert.equal(calendarSpanDays('2026-12-31', '2026-01-01'), 0);
-
+test('resolution helpers build zoomed-in 1d initial range and switch with hysteresis on zoom', () => {
   assert.equal(logicalSpanDays({ from: 100, to: 200 }, '1d'), 140);
   assert.equal(logicalSpanDays({ from: 10, to: 50 }, '1w'), 280);
   assert.equal(logicalSpanDays({ from: 50, to: 10 }, '1w'), 0);
 
-  assert.equal(
-    pickInitialResolution([
-      { time: '2021-12-18', open: 1, high: 1, low: 1, close: 1 },
-      { time: '2026-12-18', open: 1, high: 1, low: 1, close: 1 },
-    ]),
-    '1w',
-  );
-  assert.equal(
-    pickInitialResolution([
-      { time: '2026-09-01', open: 1, high: 1, low: 1, close: 1 },
-      { time: '2026-12-18', open: 1, high: 1, low: 1, close: 1 },
-    ]),
-    '1d',
-  );
+  // Standard 5Y series with 6M fan stays below the 260-day switch threshold
+  const fullRange = buildInitialDailyRange(1250, 1376);
+  assert.deepEqual(fullRange, { from: 1174, to: 1317 });
+  assert.ok(logicalSpanDays(fullRange, '1d') < 260);
+
+  // Short series without fan clamps from to 0 and adds 5-bar right margin
+  assert.deepEqual(buildInitialDailyRange(20, 20), { from: 0, to: 24 });
+
+  // Single candle series
+  assert.deepEqual(buildInitialDailyRange(1, 1), { from: 0, to: 5 });
 
   // Hysteresis avoids thrashing between 180 and 260 days
   assert.equal(nextResolutionForSpan('1d', 220), '1d');

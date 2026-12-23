@@ -17,6 +17,7 @@ import {
 import { computeMarketHistory } from '../data/barrierSolver';
 import {
   aggregateWeeklyCandles,
+  buildInitialDailyRange,
   buildTimeline,
   computeSmaSeries,
   findDailyCandleTime,
@@ -24,7 +25,6 @@ import {
   logicalSpanDays,
   mapLogicalRange,
   nextResolutionForSpan,
-  pickInitialResolution,
   sampleWeeklyLinePoints,
   sampleWeeklyMarkers,
   zoomLogicalRange,
@@ -650,39 +650,33 @@ export function Chart({
     }
 
     if (!didFitRef.current) {
-      const initial = pickInitialResolution(candles);
       isSwitchingRef.current = true;
       try {
-        resolutionRef.current = initial;
-        setResolution(initial);
-        const data = initial === '1w' ? weeklyCandles : candles;
-        const activeSma = initial === '1w' ? weeklySma200 : dailySma200;
-        const activeStretchLow = initial === '1w' ? weeklyStretchLow : dailyStretchLow;
-        const activeStretchHigh = initial === '1w' ? weeklyStretchHigh : dailyStretchHigh;
+        resolutionRef.current = '1d';
+        setResolution('1d');
         const activeMarkers =
           selectedPositionRef.current !== null
-            ? buildPositionBuyMarkers(data, selectedPositionRef.current, initial)
-            : initial === '1w'
-              ? weeklyMarkers
-              : dailyMarkers;
-        const activeFan = initial === '1w' ? weeklyFanPoints : fanPoints;
-        series.setData([...data]);
-        smaSeries.setData([...activeSma]);
-        stretchLowSeries.setData([...activeStretchLow]);
-        stretchHighSeries.setData([...activeStretchHigh]);
+            ? buildPositionBuyMarkers(candles, selectedPositionRef.current, '1d')
+            : dailyMarkers;
+        series.setData([...candles]);
+        smaSeries.setData([...dailySma200]);
+        stretchLowSeries.setData([...dailyStretchLow]);
+        stretchHighSeries.setData([...dailyStretchHigh]);
         markersPlugin.setMarkers([...activeMarkers]);
-        medianSeries.setData(toMedianLineData(activeFan));
-        fanPrimitive.setPoints(activeFan);
+        medianSeries.setData(toMedianLineData(fanPoints));
+        fanPrimitive.setPoints(fanPoints);
         barrierPrimitive.setBarriers(
           buildActiveBarrierSpecs(
             solvedBarriersRef.current,
             selectedPositionRef.current,
             asOf,
             fanPoints,
-            activeFan,
+            fanPoints,
           ),
         );
-        chart.timeScale().fitContent();
+        chart
+          .timeScale()
+          .setVisibleLogicalRange(buildInitialDailyRange(candles.length, dailyTimeline.length));
         didFitRef.current = true;
       } finally {
         isSwitchingRef.current = false;
