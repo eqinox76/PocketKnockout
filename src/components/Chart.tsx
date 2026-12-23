@@ -797,20 +797,25 @@ export function Chart({
               : 'KO',
         }),
       );
-      return;
+    } else {
+      for (const item of solvedBarriers) {
+        priceLinesRef.current.push(
+          series.createPriceLine({
+            price: item.barrier,
+            color: BAND_COLORS[item.key],
+            lineWidth: 2,
+            lineVisible: false,
+            axisLabelVisible: true,
+            title: `${item.label} ${Math.round(item.targetP * 100)}%`,
+          }),
+        );
+      }
     }
 
-    for (const item of solvedBarriers) {
-      priceLinesRef.current.push(
-        series.createPriceLine({
-          price: item.barrier,
-          color: BAND_COLORS[item.key],
-          lineWidth: 2,
-          lineVisible: false,
-          axisLabelVisible: true,
-          title: `${item.label} ${Math.round(item.targetP * 100)}%`,
-        }),
-      );
+    const chart = chartRef.current;
+    if (chart && didFitRef.current) {
+      const ts = chart.timeScale();
+      ts.scrollToPosition(ts.scrollPosition(), false);
     }
   }, [
     symbol,
