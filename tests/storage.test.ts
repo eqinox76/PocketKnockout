@@ -250,7 +250,7 @@ test('solved knockout storage persists, reloads, and rejects invalid records', (
     assert.equal(loadCachedSolvedKnockouts('SPX'), null);
 
     store.set(
-      'pk.m1ko.v1.DAX',
+      'pk.ko.v2.DAX',
       JSON.stringify({
         ...sample,
         paramsKey: 123,

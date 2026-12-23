@@ -18,7 +18,7 @@ import type {
 const HISTORY_KEY = 'pk.history.v1';
 const EOD_KEY_PREFIX = 'pk.eod.v2.';
 const FAN_KEY_PREFIX = 'pk.fan.v1.';
-const M1_KO_KEY_PREFIX = 'pk.m1ko.v1.';
+const KO_BARRIER_KEY_PREFIX = 'pk.ko.v2.';
 const POSITIONS_KEY_PREFIX = 'pk.positions.v1.';
 const POS_CERT_KEY_PREFIX = 'pk.poscert.v1.';
 const SOLVER_SETTINGS_KEY = 'pk.solver.v1';
@@ -283,7 +283,7 @@ function isValidCachedSolvedKnockouts(data: unknown): data is CachedSolvedKnocko
 
 export function loadCachedSolvedKnockouts(symbol: string): CachedSolvedKnockouts | null {
   try {
-    const raw = localStorage.getItem(`${M1_KO_KEY_PREFIX}${symbol}`);
+    const raw = localStorage.getItem(`${KO_BARRIER_KEY_PREFIX}${symbol}`);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return isValidCachedSolvedKnockouts(parsed) ? parsed : null;
@@ -294,7 +294,7 @@ export function loadCachedSolvedKnockouts(symbol: string): CachedSolvedKnockouts
 
 export function saveCachedSolvedKnockouts(symbol: string, data: CachedSolvedKnockouts): void {
   try {
-    localStorage.setItem(`${M1_KO_KEY_PREFIX}${symbol}`, JSON.stringify(data));
+    localStorage.setItem(`${KO_BARRIER_KEY_PREFIX}${symbol}`, JSON.stringify(data));
   } catch {
     // Ignore storage quota or private-mode errors
   }

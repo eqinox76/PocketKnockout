@@ -161,7 +161,7 @@ const GATE_INFO: Record<GateInfoKey, { title: string; text: string }> = {
   },
   targetP: {
     title: 'Target KO prob',
-    text: 'Target knockout probability for M1 barriers. Auto uses 5% calm, 2% rising/easing, 1% spike.',
+    text: 'Target knockout probability for KO barriers. Auto uses 5% calm, 2% rising/easing, 1% spike.',
   },
   financing: {
     title: 'Financing rate',
@@ -196,12 +196,12 @@ export function AnalysisView({
   );
   const [error, setError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
-  const [cachedM1Ko, setCachedM1Ko] = useState<CachedSolvedKnockouts | null>(() =>
+  const [cachedKo, setCachedKo] = useState<CachedSolvedKnockouts | null>(() =>
     loadCachedSolvedKnockouts(symbolDef.symbol),
   );
-  const [m1Loading, setM1Loading] = useState(false);
-  const [m1Error, setM1Error] = useState<string | null>(null);
-  const [m1RetryToken, setM1RetryToken] = useState(0);
+  const [koLoading, setKoLoading] = useState(false);
+  const [koError, setKoError] = useState<string | null>(null);
+  const [koRetryToken, setKoRetryToken] = useState(0);
   const [solverSettings, setSolverSettings] = useState<SolverSettings>(() =>
     loadSolverSettings(),
   );
@@ -293,7 +293,7 @@ export function AnalysisView({
     ];
   }, [stats?.spot, marketCtx, solverSettings.targetPMode, solverSettings.financingRate]);
 
-  const m1ParamsKey = useMemo(
+  const barrierParamsKey = useMemo(
     () =>
       solvedBarriers
         .map((b) => `${b.direction}:${b.key}:${b.barrier.toFixed(symbolDef.decimals)}`)
@@ -321,21 +321,21 @@ export function AnalysisView({
   }, [symbolDef.symbol, fanResult]);
 
   useEffect(() => {
-    if (!stats || solvedBarriers.length === 0 || !m1ParamsKey) {
-      setM1Loading(false);
-      setM1Error(null);
+    if (!stats || solvedBarriers.length === 0 || !barrierParamsKey) {
+      setKoLoading(false);
+      setKoError(null);
       return;
     }
 
-    if (m1RetryToken === 0 && isSolvedKnockoutsFresh(cachedM1Ko, stats.asOf, m1ParamsKey)) {
-      setM1Loading(false);
-      setM1Error(null);
+    if (koRetryToken === 0 && isSolvedKnockoutsFresh(cachedKo, stats.asOf, barrierParamsKey)) {
+      setKoLoading(false);
+      setKoError(null);
       return;
     }
 
     let cancelled = false;
-    setM1Loading(true);
-    setM1Error(null);
+    setKoLoading(true);
+    setKoError(null);
 
     const targets = getSolvedBarrierTargetRanges(solvedBarriers);
     fetchKnockoutsForTargets(symbolDef, targets)
@@ -343,24 +343,24 @@ export function AnalysisView({
         if (cancelled) return;
         const fresh: CachedSolvedKnockouts = {
           asOf: stats.asOf,
-          paramsKey: m1ParamsKey,
+          paramsKey: barrierParamsKey,
           fetchedAt: Date.now(),
           certs,
         };
         saveCachedSolvedKnockouts(symbolDef.symbol, fresh);
-        setCachedM1Ko(fresh);
-        setM1Loading(false);
+        setCachedKo(fresh);
+        setKoLoading(false);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setM1Error(err instanceof Error ? err.message : 'Failed to load M1 quotes');
-        setM1Loading(false);
+        setKoError(err instanceof Error ? err.message : 'Failed to load KO quotes');
+        setKoLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [symbolDef.symbol, stats?.asOf, m1ParamsKey, m1RetryToken]);
+  }, [symbolDef.symbol, stats?.asOf, barrierParamsKey, koRetryToken]);
 
   useEffect(() => {
     if (!stats?.asOf || positions.length === 0) return;
@@ -368,7 +368,7 @@ export function AnalysisView({
     const asOf = stats.asOf;
     const uniqueIsins = Array.from(new Set(positions.map((p) => p.isin)));
     const cachedList: KnockoutCert[] = [];
-    if (cachedM1Ko && cachedM1Ko.asOf === asOf) cachedList.push(...cachedM1Ko.certs);
+    if (cachedKo && cachedKo.asOf === asOf) cachedList.push(...cachedKo.certs);
 
     const hydrated: Record<string, PositionCertInfo> = {};
     const toFetch: string[] = [];
@@ -434,7 +434,7 @@ export function AnalysisView({
     return () => {
       cancelled = true;
     };
-  }, [positions, stats?.asOf, cachedM1Ko, posCertRetryToken]);
+  }, [positions, stats?.asOf, cachedKo, posCertRetryToken]);
 
   const computePosProbs = (
     cert: PositionCertInfo,
@@ -479,21 +479,21 @@ export function AnalysisView({
     };
   }, [selectedPositionId, positions, posCerts, stats?.spot, marketCtx, solverSettings.financingRate]);
 
-  const m1CertsBySlot = useMemo(() => {
+  const certsBySlot = useMemo(() => {
     const map = new Map<string, KnockoutCert>();
     if (
-      !cachedM1Ko ||
+      !cachedKo ||
       !stats ||
-      cachedM1Ko.asOf !== stats.asOf ||
-      cachedM1Ko.paramsKey !== m1ParamsKey
+      cachedKo.asOf !== stats.asOf ||
+      cachedKo.paramsKey !== barrierParamsKey
     ) {
       return map;
     }
-    for (const cert of cachedM1Ko.certs) {
+    for (const cert of cachedKo.certs) {
       map.set(`${cert.direction}:${cert.bandKey}`, cert);
     }
     return map;
-  }, [cachedM1Ko, stats?.asOf, m1ParamsKey]);
+  }, [cachedKo, stats?.asOf, barrierParamsKey]);
 
   const barriersByDir = useMemo(() => {
     const map: Record<Direction, SolvedBarrier[]> = { short: [], long: [] };
@@ -658,18 +658,18 @@ export function AnalysisView({
   }
 
   function renderSolvedSlot(barrier: SolvedBarrier, spot: number) {
-    const cert = m1CertsBySlot.get(`${barrier.direction}:${barrier.key}`);
+    const cert = certsBySlot.get(`${barrier.direction}:${barrier.key}`);
     if (!cert) {
       return (
         <div
-          key={`m1:${barrier.direction}:${barrier.key}`}
+          key={`ko:${barrier.direction}:${barrier.key}`}
           class="ko-card ko-card--empty"
         >
           <span class="ko-band-tag">
             <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[barrier.key] }} />
             <span>{barrier.label}</span>
           </span>
-          <span class="ko-spread">{m1Loading ? 'Loading…' : 'No KO ≤ 1%'}</span>
+          <span class="ko-spread">{koLoading ? 'Loading…' : 'No KO ≤ 1%'}</span>
         </div>
       );
     }
@@ -685,7 +685,7 @@ export function AnalysisView({
       }) * 100;
 
     return renderKoCard({
-      key: `m1:${cert.isin}:${barrier.key}`,
+      key: `ko:${cert.isin}:${barrier.key}`,
       label: barrier.label,
       dotColor: BAND_COLORS[barrier.key],
       cert,
@@ -701,7 +701,7 @@ export function AnalysisView({
     return <span class={`ko-col-badge ${meta.toneClass} num`}>{meta.label}</span>;
   }
 
-  function renderM1ColumnSection(direction: Direction, spot: number) {
+  function renderBarrierColumnSection(direction: Direction, spot: number) {
     if (!marketCtx) {
       return <div class="ko-gate-blocked">Need 3M EOD for model</div>;
     }
@@ -730,10 +730,10 @@ export function AnalysisView({
         ? `${Math.round(marketCtx.autoTargetP * 100)}%`
         : '—';
 
-  const statusText = m1Loading ? 'Updating M1 quotes…' : null;
+  const statusText = koLoading ? 'Updating KO quotes…' : null;
 
-  const statusError = m1Error
-    ? { message: m1Error, retry: () => setM1RetryToken((n) => n + 1) }
+  const statusError = koError
+    ? { message: koError, retry: () => setKoRetryToken((n) => n + 1) }
     : null;
 
   return (
@@ -1012,7 +1012,7 @@ export function AnalysisView({
                     {renderColumnHeaderBadge('short')}
                   </div>
                   <div class="ko-list">
-                    {renderM1ColumnSection('short', stats.spot)}
+                    {renderBarrierColumnSection('short', stats.spot)}
                   </div>
                 </div>
                 <div class="ko-column">
@@ -1021,7 +1021,7 @@ export function AnalysisView({
                     {renderColumnHeaderBadge('long')}
                   </div>
                   <div class="ko-list">
-                    {renderM1ColumnSection('long', stats.spot)}
+                    {renderBarrierColumnSection('long', stats.spot)}
                   </div>
                 </div>
               </div>
