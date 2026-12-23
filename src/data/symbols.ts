@@ -47,6 +47,15 @@ export const SYMBOLS: readonly SymbolDef[] = [
     issuers: { hsbc: 'DE0007164600', sg: 476, ubs: 451645, vontobel: 82 },
   },
   {
+    symbol: 'MSTR',
+    name: 'MicroStrategy',
+    assetClass: 'Equity',
+    yahooSymbol: 'MSTR',
+    exchangeTz: 'America/New_York',
+    decimals: 2,
+    issuers: { hsbc: 'US5949724083', sg: 4016 },
+  },
+  {
     symbol: 'EURUSD',
     name: 'EUR/USD',
     assetClass: 'FX',
@@ -61,7 +70,7 @@ export const SYMBOL_BY_ID: ReadonlyMap<string, SymbolDef> = new Map(
   SYMBOLS.map((item) => [item.symbol, item]),
 );
 
-export const DEFAULT_HISTORY = ['DAX', 'SPX', 'NVDA'] as const;
+export const DEFAULT_HISTORY = ['DAX', 'SPX', 'NVDA', 'MSTR', 'EURUSD'] as const;
 
 export function getSpotStats(
   candles: readonly Candle[],

@@ -13,10 +13,10 @@ export interface Candle {
 export type IssuerId = 'HSBC' | 'SG' | 'UBS' | 'VON';
 
 export interface SymbolIssuerIds {
-  hsbc: string;
-  sg: number;
-  ubs: number;
-  vontobel: number;
+  hsbc?: string;
+  sg?: number;
+  ubs?: number;
+  vontobel?: number;
 }
 
 export interface KnockoutCert {

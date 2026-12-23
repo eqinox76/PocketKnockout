@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getSpotStats, SYMBOL_BY_ID, SYMBOLS } from '../src/data/symbols.ts';
+import { DEFAULT_HISTORY, getSpotStats, SYMBOL_BY_ID, SYMBOLS } from '../src/data/symbols.ts';
 import {
   DEFAULT_SOLVER_SETTINGS,
   isValidIsoDate,
@@ -137,15 +137,26 @@ test('history storage loads fallback, filters invalid symbols, and moves recent 
 });
 
 test('symbol catalog provides valid Yahoo and issuer mappings plus spot stats', () => {
-  assert.equal(SYMBOLS.length, 6);
+  assert.equal(SYMBOLS.length, 7);
   const dax = SYMBOL_BY_ID.get('DAX')!;
   assert.equal(dax.yahooSymbol, '^GDAXI');
 
+  const mstr = SYMBOL_BY_ID.get('MSTR')!;
+  assert.equal(mstr.yahooSymbol, 'MSTR');
+  assert.equal(mstr.issuers.hsbc, 'US5949724083');
+  assert.equal(mstr.issuers.sg, 4016);
+
+  assert.ok(DEFAULT_HISTORY.includes('MSTR'));
+  assert.ok(DEFAULT_HISTORY.includes('EURUSD'));
+
   for (const sym of SYMBOLS) {
-    assert.ok(sym.issuers.hsbc.length > 0);
-    assert.ok(sym.issuers.sg > 0);
-    assert.ok(sym.issuers.ubs > 0);
-    assert.ok(sym.issuers.vontobel > 0);
+    const { hsbc, sg, ubs, vontobel } = sym.issuers;
+    const configuredCount = [hsbc, sg, ubs, vontobel].filter((id) => id !== undefined).length;
+    assert.ok(configuredCount >= 1);
+    if (hsbc !== undefined) assert.ok(hsbc.length > 0);
+    if (sg !== undefined) assert.ok(sg > 0);
+    if (ubs !== undefined) assert.ok(ubs > 0);
+    if (vontobel !== undefined) assert.ok(vontobel > 0);
   }
 
   const stats = getSpotStats([

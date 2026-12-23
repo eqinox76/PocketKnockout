@@ -97,12 +97,15 @@ async function fetchHsbcTarget(
   symbolDef: SymbolDef,
   target: BandTarget,
 ): Promise<RawKnockoutCandidate[]> {
+  const hsbcId = symbolDef.issuers.hsbc;
+  if (!hsbcId) return [];
+
   const now = Date.now();
   const dirFlag = target.direction === 'long' ? 'is-call' : 'is-put';
   const min = formatBound(target.minBarrier, symbolDef.decimals);
   const max = formatBound(target.maxBarrier, symbolDef.decimals);
   const vLoc = encodeURIComponent(
-    `${HSBC_PAGE_URL}#!/filter:underlyings=${encodeURIComponent(symbolDef.issuers.hsbc)}/category=OpenEndTurbo,MiniCert,SmartMiniCert,XEndlosTurbos/${dirFlag}/barrier_from=${min};barrier_to=${max}/pn=0;ps=${PAGE_SIZE}`,
+    `${HSBC_PAGE_URL}#!/filter:underlyings=${encodeURIComponent(hsbcId)}/category=OpenEndTurbo,MiniCert,SmartMiniCert,XEndlosTurbos/${dirFlag}/barrier_from=${min};barrier_to=${max}/pn=0;ps=${PAGE_SIZE}`,
   );
 
   const url = `${HSBC_ORIGIN}/web-htde-tip-zertifikate-main/?components=${HSBC_COMPONENTS}&pagepath=${HSBC_PAGEPATH}&ctx=&v-${now}`;
@@ -139,6 +142,9 @@ function fetchSgForTargets(
   symbolDef: SymbolDef,
   targets: readonly BandTarget[],
 ): Promise<RawKnockoutCandidate[]> {
+  const sgId = symbolDef.issuers.sg;
+  if (sgId === undefined) return Promise.resolve([]);
+
   const tasks: Promise<RawKnockoutCandidate[]>[] = [];
 
   for (const target of targets) {
@@ -147,7 +153,7 @@ function fetchSgForTargets(
     const max = formatBound(target.maxBarrier, symbolDef.decimals);
 
     for (const classId of SG_OPEN_END_TYPES) {
-      const url = `${SG_SEARCH_URL}?AssetId=${symbolDef.issuers.sg}&ProductClassificationId=${classId}&CallPutRadio=${callPut}&Barrier1From=${min}&Barrier1To=${max}&PageNum=1&PageSize=${PAGE_SIZE}`;
+      const url = `${SG_SEARCH_URL}?AssetId=${sgId}&ProductClassificationId=${classId}&CallPutRadio=${callPut}&Barrier1From=${min}&Barrier1To=${max}&PageNum=1&PageSize=${PAGE_SIZE}`;
       tasks.push(
         CapacitorHttp.get({
           url,
@@ -174,6 +180,9 @@ function fetchVontobelForTargets(
   symbolDef: SymbolDef,
   targets: readonly BandTarget[],
 ): Promise<RawKnockoutCandidate[]> {
+  const vontobelId = symbolDef.issuers.vontobel;
+  if (vontobelId === undefined) return Promise.resolve([]);
+
   const tasks: Promise<RawKnockoutCandidate[]>[] = [];
 
   for (const target of targets) {
@@ -195,7 +204,7 @@ function fetchVontobelForTargets(
             page: 0,
             pageSize: PAGE_SIZE,
             filters: [
-              { property: 1, selectedItems: [{ key: symbolDef.issuers.vontobel }] },
+              { property: 1, selectedItems: [{ key: vontobelId }] },
               { property: 4, selectedItem: { key: dirKey } },
               { property: spec.barrierProp, selectedItem: { min, max } },
             ],
@@ -347,6 +356,9 @@ async function fetchUbsForTargets(
   symbolDef: SymbolDef,
   targets: readonly BandTarget[],
 ): Promise<RawKnockoutCandidate[]> {
+  const ubsId = symbolDef.issuers.ubs;
+  if (ubsId === undefined) return [];
+
   const cookie = await ensureUbsCookie();
   const productTypes =
     symbolDef.symbol === 'DAX'
@@ -365,7 +377,7 @@ async function fetchUbsForTargets(
     const max = formatBound(target.maxBarrier, symbolDef.decimals);
 
     for (const productType of productTypes) {
-      const url = `${UBS_LIST_URL}?productType=${productType}&underlying=${symbolDef.issuers.ubs}&formattedDirection=${dir}&koLevelRefCurAbsolute-start=${min}&koLevelRefCurAbsolute-end=${max}&page=1&pageSize=${PAGE_SIZE}`;
+      const url = `${UBS_LIST_URL}?productType=${productType}&underlying=${ubsId}&formattedDirection=${dir}&koLevelRefCurAbsolute-start=${min}&koLevelRefCurAbsolute-end=${max}&page=1&pageSize=${PAGE_SIZE}`;
       tasks.push(
         CapacitorHttp.get({
           url,
@@ -430,12 +442,22 @@ export async function fetchKnockoutsForTargets(
 ): Promise<KnockoutCert[]> {
   if (targets.length === 0) return [];
 
-  const results = await Promise.allSettled([
-    fetchHsbcForTargets(symbolDef, targets),
-    fetchSgForTargets(symbolDef, targets),
-    fetchVontobelForTargets(symbolDef, targets),
-    fetchUbsForTargets(symbolDef, targets),
-  ]);
+  const tasks: Promise<RawKnockoutCandidate[]>[] = [];
+  if (symbolDef.issuers.hsbc) {
+    tasks.push(fetchHsbcForTargets(symbolDef, targets));
+  }
+  if (symbolDef.issuers.sg !== undefined) {
+    tasks.push(fetchSgForTargets(symbolDef, targets));
+  }
+  if (symbolDef.issuers.vontobel !== undefined) {
+    tasks.push(fetchVontobelForTargets(symbolDef, targets));
+  }
+  if (symbolDef.issuers.ubs !== undefined) {
+    tasks.push(fetchUbsForTargets(symbolDef, targets));
+  }
+  if (tasks.length === 0) return [];
+
+  const results = await Promise.allSettled(tasks);
 
   const allCandidates: RawKnockoutCandidate[] = [];
   let firstError: unknown = null;
