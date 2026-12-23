@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeSpreadPct,
-  filterKnockoutBands,
-  getBandTargetRanges,
   getSolvedBarrierTargetRanges,
-  isKnockoutsFresh,
   isPositionCertFresh,
   isSolvedKnockoutsFresh,
   parseGermanNumber,
@@ -15,104 +12,34 @@ import {
   parseUbsDetailResponse,
   parseUbsListResponse,
   parseVontobelSearchResponse,
-  selectBestKnockouts,
   selectBestKnockoutsForTargets,
+  type BandTarget,
   type RawKnockoutCandidate,
 } from '../src/data/knockoutLogic.ts';
 import type {
-  CachedKnockouts,
   CachedSolvedKnockouts,
   PositionCertInfo,
   SolvedBarrier,
-  VolatilityBand,
 } from '../src/types.ts';
 
-const SAMPLE_BANDS: readonly VolatilityBand[] = [
+const SAMPLE_TARGETS: readonly BandTarget[] = [
   {
-    key: '1m',
-    label: '1M',
-    horizonDays: 21,
-    sampleReturns: 21,
-    annualizedVol: 0.16,
-    lower: 22000,
-    upper: 26000,
-    lowerPct: -8.3,
-    upperPct: 8.3,
+    bandKey: '1m',
+    direction: 'short',
+    boundary: 26000,
+    minBarrier: 26000,
+    maxBarrier: 26260,
+  },
+  {
+    bandKey: '1m',
+    direction: 'long',
+    boundary: 22000,
+    minBarrier: 21780,
+    maxBarrier: 22000,
   },
 ];
 
-function makeBand(
-  key: '1y' | '1q' | '1m',
-  horizonDays: number,
-  annualizedVol: number,
-): VolatilityBand {
-  return {
-    key,
-    label: key.toUpperCase() as '1Y' | '1Q' | '1M',
-    horizonDays,
-    sampleReturns: horizonDays,
-    annualizedVol,
-    lower: 22000,
-    upper: 26000,
-    lowerPct: -8.3,
-    upperPct: 8.3,
-  };
-}
-
-test('filterKnockoutBands drops longer-term bands when shorter-term vol is higher', () => {
-  const keys = (bands: readonly VolatilityBand[]) => filterKnockoutBands(bands).map((b) => b.key);
-
-  // Normal regime: 1M <= 1Q <= 1Y -> keep all
-  assert.deepEqual(
-    keys([makeBand('1y', 252, 0.2), makeBand('1q', 63, 0.16), makeBand('1m', 21, 0.12)]),
-    ['1y', '1q', '1m'],
-  );
-
-  // Equal vols -> keep all
-  assert.deepEqual(
-    keys([makeBand('1y', 252, 0.15), makeBand('1q', 63, 0.15), makeBand('1m', 21, 0.15)]),
-    ['1y', '1q', '1m'],
-  );
-
-  // 1M spike above both 1Q and 1Y -> keep only 1M
-  assert.deepEqual(
-    keys([makeBand('1y', 252, 0.15), makeBand('1q', 63, 0.18), makeBand('1m', 21, 0.25)]),
-    ['1m'],
-  );
-
-  // 1Q above 1Y, 1M calmed below 1Q -> drop 1Y, keep 1Q and 1M
-  assert.deepEqual(
-    keys([makeBand('1y', 252, 0.12), makeBand('1q', 63, 0.2), makeBand('1m', 21, 0.18)]),
-    ['1q', '1m'],
-  );
-
-  // 1M above 1Q but still below 1Y -> drop 1Q, keep 1Y and 1M
-  assert.deepEqual(
-    keys([makeBand('1y', 252, 0.2), makeBand('1q', 63, 0.14), makeBand('1m', 21, 0.16)]),
-    ['1y', '1m'],
-  );
-
-  assert.deepEqual(filterKnockoutBands([]), []);
-});
-
-test('getBandTargetRanges builds 1% buffer outside lower and upper band boundaries', () => {
-  const ranges = getBandTargetRanges(SAMPLE_BANDS);
-  assert.equal(ranges.length, 2);
-
-  const shortTarget = ranges.find((r) => r.direction === 'short')!;
-  assert.equal(shortTarget.bandKey, '1m');
-  assert.equal(shortTarget.boundary, 26000);
-  assert.equal(shortTarget.minBarrier, 26000);
-  assert.equal(shortTarget.maxBarrier, 26260);
-
-  const longTarget = ranges.find((r) => r.direction === 'long')!;
-  assert.equal(longTarget.bandKey, '1m');
-  assert.equal(longTarget.boundary, 22000);
-  assert.equal(longTarget.minBarrier, 21780);
-  assert.equal(longTarget.maxBarrier, 22000);
-});
-
-test('selectBestKnockouts picks lowest spread within 1% safe buffer and breaks ties by distance then ISIN', () => {
+test('selectBestKnockoutsForTargets picks lowest spread within 1% safe buffer and breaks ties by distance then ISIN', () => {
   const candidates: RawKnockoutCandidate[] = [
     // Long candidates: valid range is [21780, 22000]
     // Inside band (unsafe) -> rejected
@@ -136,7 +63,7 @@ test('selectBestKnockouts picks lowest spread within 1% safe buffer and breaks t
     { isin: 'DE0000000012', issuer: 'UBS', direction: 'short', koBarrier: 26010, leverage: 11.5, bid: 0, ask: 10.0 },
   ];
 
-  const selected = selectBestKnockouts(candidates, SAMPLE_BANDS);
+  const selected = selectBestKnockoutsForTargets(candidates, SAMPLE_TARGETS);
   assert.equal(selected.length, 2);
 
   const shortWinner = selected.find((c) => c.direction === 'short')!;
@@ -150,14 +77,6 @@ test('selectBestKnockouts picks lowest spread within 1% safe buffer and breaks t
   assert.equal(longWinner.bid, 21.49);
   assert.equal(longWinner.ask, 21.5);
   assert.ok(Math.abs(longWinner.spreadPct - computeSpreadPct(21.49, 21.5)!) < 1e-12);
-});
-
-test('isKnockoutsFresh checks matching EOD asOf date', () => {
-  const cached: CachedKnockouts = { asOf: '2026-12-18', fetchedAt: 1_766_130_000_000, certs: [] };
-
-  assert.equal(isKnockoutsFresh(null, '2026-12-18'), false);
-  assert.equal(isKnockoutsFresh(cached, '2026-12-18'), true);
-  assert.equal(isKnockoutsFresh(cached, '2026-12-19'), false);
 });
 
 test('parseGermanNumber parses localized numbers, strips units/HTML, and rejects placeholders', () => {

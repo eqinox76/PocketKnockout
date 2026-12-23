@@ -31,14 +31,12 @@ import {
 } from '../data/candles';
 import { aggregateWeeklyFanPoints } from '../data/fan';
 import type {
+  BarrierHorizonKey,
   Candle,
-  ChartOverlayMode,
   Direction,
   FanPoint,
   MarketSignalMarker,
   SolvedBarrier,
-  VolatilityBand,
-  VolatilityWindowKey,
 } from '../types';
 import {
   BarrierDriftPrimitive,
@@ -47,22 +45,9 @@ import {
 } from './BarrierDriftPrimitive';
 import { FanPrimitive } from './FanPrimitive';
 
-export const BAND_COLORS: Record<VolatilityWindowKey, string> = {
-  '1y': '#bc8cff',
+export const BAND_COLORS: Record<BarrierHorizonKey, string> = {
   '1q': '#d29922',
   '1m': '#58a6ff',
-};
-
-const BAND_MUTED_COLORS: Record<VolatilityWindowKey, string> = {
-  '1y': 'rgba(188, 140, 255, 0.35)',
-  '1q': 'rgba(210, 153, 34, 0.35)',
-  '1m': 'rgba(88, 166, 255, 0.35)',
-};
-
-const BAND_LINE_STYLES: Record<VolatilityWindowKey, LineStyle> = {
-  '1y': LineStyle.Dotted,
-  '1q': LineStyle.Dashed,
-  '1m': LineStyle.Dashed,
 };
 
 const DIRECTION_COLORS: Record<Direction, string> = {
@@ -92,9 +77,7 @@ interface ChartProps {
   decimals: number;
   candles: readonly Candle[];
   fanPoints: readonly FanPoint[];
-  bands: readonly VolatilityBand[];
   solvedBarriers: readonly SolvedBarrier[];
-  overlayMode: ChartOverlayMode;
   selectedPosition: SelectedPositionChart | null;
 }
 
@@ -103,9 +86,8 @@ function buildBarrierSpecs(
   asOf: string,
   dailyFanPoints: readonly FanPoint[],
   activeFanPoints: readonly FanPoint[],
-  overlayMode: ChartOverlayMode,
 ): BarrierDriftSpec[] {
-  if (overlayMode === 'sigma' || !asOf || barriers.length === 0) return [];
+  if (!asOf || barriers.length === 0) return [];
   return barriers.map((barrier) => ({
     color: BAND_COLORS[barrier.key],
     dashed: barrier.key === '1q',
@@ -121,7 +103,6 @@ function buildActiveBarrierSpecs(
   asOf: string,
   dailyFanPoints: readonly FanPoint[],
   activeFanPoints: readonly FanPoint[],
-  overlayMode: ChartOverlayMode,
 ): BarrierDriftSpec[] {
   if (!asOf) return [];
   if (selectedPosition !== null) {
@@ -144,7 +125,7 @@ function buildActiveBarrierSpecs(
       },
     ];
   }
-  return buildBarrierSpecs(barriers, asOf, dailyFanPoints, activeFanPoints, overlayMode);
+  return buildBarrierSpecs(barriers, asOf, dailyFanPoints, activeFanPoints);
 }
 
 function toMedianLineData(points: readonly FanPoint[]) {
@@ -176,9 +157,7 @@ export function Chart({
   decimals,
   candles,
   fanPoints,
-  bands,
   solvedBarriers,
-  overlayMode,
   selectedPosition,
 }: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -208,7 +187,6 @@ export function Chart({
   const weeklyTimelineRef = useRef<readonly string[]>([]);
   const solvedBarriersRef = useRef<readonly SolvedBarrier[]>(solvedBarriers);
   const selectedPositionRef = useRef<SelectedPositionChart | null>(selectedPosition);
-  const overlayModeRef = useRef<ChartOverlayMode>(overlayMode);
   const asOfRef = useRef<string>('');
   const resolutionRef = useRef<CandleResolution>('1d');
   const isSwitchingRef = useRef(false);
@@ -391,7 +369,6 @@ export function Chart({
             asOfRef.current,
             dailyFanRef.current,
             nextFan,
-            overlayModeRef.current,
           ),
         );
         chart.timeScale().setVisibleLogicalRange(mappedRange);
@@ -668,7 +645,6 @@ export function Chart({
             asOf,
             fanPoints,
             activeFan,
-            overlayModeRef.current,
           ),
         );
         chart.timeScale().fitContent();
@@ -701,7 +677,6 @@ export function Chart({
         asOf,
         fanPoints,
         activeFan,
-        overlayModeRef.current,
       ),
     );
   }, [
@@ -727,7 +702,6 @@ export function Chart({
   useEffect(() => {
     solvedBarriersRef.current = solvedBarriers;
     selectedPositionRef.current = selectedPosition;
-    overlayModeRef.current = overlayMode;
 
     const series = seriesRef.current;
     const smaSeries = smaSeriesRef.current;
@@ -751,7 +725,6 @@ export function Chart({
         asOf,
         fanPoints,
         activeFan,
-        overlayMode,
       ),
     );
 
@@ -777,75 +750,23 @@ export function Chart({
       return;
     }
 
-    if (overlayMode === 'both' || overlayMode === 'm1') {
-      for (const item of solvedBarriers) {
-        priceLinesRef.current.push(
-          series.createPriceLine({
-            price: item.barrier,
-            color: BAND_COLORS[item.key],
-            lineWidth: 2,
-            lineVisible: false,
-            axisLabelVisible: true,
-            title: `${item.label} ${Math.round(item.targetP * 100)}%`,
-          }),
-        );
-      }
-    }
-
-    if (overlayMode === 'both') {
-      for (const band of bands) {
-        const color = BAND_MUTED_COLORS[band.key];
-        priceLinesRef.current.push(
-          series.createPriceLine({
-            price: band.upper,
-            color,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dotted,
-            axisLabelVisible: false,
-            title: '',
-          }),
-          series.createPriceLine({
-            price: band.lower,
-            color,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dotted,
-            axisLabelVisible: false,
-            title: '',
-          }),
-        );
-      }
-    } else if (overlayMode === 'sigma') {
-      for (const band of bands) {
-        const color = BAND_COLORS[band.key];
-        const lineStyle = BAND_LINE_STYLES[band.key];
-
-        priceLinesRef.current.push(
-          series.createPriceLine({
-            price: band.upper,
-            color,
-            lineWidth: 1,
-            lineStyle,
-            axisLabelVisible: true,
-            title: `${band.label} +2σ`,
-          }),
-          series.createPriceLine({
-            price: band.lower,
-            color,
-            lineWidth: 1,
-            lineStyle,
-            axisLabelVisible: true,
-            title: `${band.label} -2σ`,
-          }),
-        );
-      }
+    for (const item of solvedBarriers) {
+      priceLinesRef.current.push(
+        series.createPriceLine({
+          price: item.barrier,
+          color: BAND_COLORS[item.key],
+          lineWidth: 2,
+          lineVisible: false,
+          axisLabelVisible: true,
+          title: `${item.label} ${Math.round(item.targetP * 100)}%`,
+        }),
+      );
     }
   }, [
     symbol,
     decimals,
-    bands,
     solvedBarriers,
     selectedPosition,
-    overlayMode,
     asOf,
     fanPoints,
     weeklyFanPoints,

@@ -9,23 +9,18 @@ import { fetchFiveYearEod } from '../data/eod';
 import { shouldUpdateEod } from '../data/eodLogic';
 import { computeBlockBootstrapFan, isFanFresh } from '../data/fan';
 import {
-  filterKnockoutBands,
   getSolvedBarrierTargetRanges,
-  isKnockoutsFresh,
   isPositionCertFresh,
   isSolvedKnockoutsFresh,
 } from '../data/knockoutLogic';
 import {
   fetchKnockoutByIsin,
-  fetchKnockoutsForBands,
   fetchKnockoutsForTargets,
 } from '../data/knockouts';
 import { formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
-import { computeVolatilityBands } from '../data/volatility';
 import {
   isValidIsoDate,
   loadCachedFan,
-  loadCachedKnockouts,
   loadCachedSolvedKnockouts,
   loadPositionCert,
   loadPositions,
@@ -33,7 +28,6 @@ import {
   normalizeIsin,
   parsePositionPrice,
   saveCachedFan,
-  saveCachedKnockouts,
   saveCachedSolvedKnockouts,
   savePositionCert,
   savePositions,
@@ -42,9 +36,7 @@ import {
 import type {
   CachedEod,
   CachedFan,
-  CachedKnockouts,
   CachedSolvedKnockouts,
-  ChartOverlayMode,
   Direction,
   DirectionBias,
   FinancingRatePreset,
@@ -56,7 +48,6 @@ import type {
   StretchState,
   SymbolDef,
   TargetPMode,
-  VolatilityBand,
   VolState,
 } from '../types';
 import { BAND_COLORS, Chart, type SelectedPositionChart } from './Chart';
@@ -80,13 +71,6 @@ const FINANCING_OPTIONS: readonly { value: FinancingRatePreset; label: string }[
   { value: 0.045, label: '4.5%' },
   { value: 0.07, label: '7%' },
 ];
-
-const OVERLAY_ORDER: readonly ChartOverlayMode[] = ['both', 'm1', 'sigma'];
-const OVERLAY_LABELS: Record<ChartOverlayMode, string> = {
-  both: 'Both',
-  m1: 'M1',
-  sigma: '±2σ',
-};
 
 function formatEurPrice(value: number): string {
   const decimals = value < 0.1 ? 3 : 2;
@@ -212,12 +196,6 @@ export function AnalysisView({
   );
   const [error, setError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
-  const [cachedKo, setCachedKo] = useState<CachedKnockouts | null>(() =>
-    loadCachedKnockouts(symbolDef.symbol),
-  );
-  const [koLoading, setKoLoading] = useState(false);
-  const [koError, setKoError] = useState<string | null>(null);
-  const [koRetryToken, setKoRetryToken] = useState(0);
   const [cachedM1Ko, setCachedM1Ko] = useState<CachedSolvedKnockouts | null>(() =>
     loadCachedSolvedKnockouts(symbolDef.symbol),
   );
@@ -292,8 +270,6 @@ export function AnalysisView({
 
   const candles = cachedEod?.candles ?? [];
   const stats = useMemo(() => getSpotStats(candles), [candles]);
-  const bands = useMemo(() => computeVolatilityBands(candles), [candles]);
-  const koBands = useMemo(() => filterKnockoutBands(bands), [bands]);
   const marketCtx = useMemo(() => computeMarketContext(candles), [candles]);
 
   const solvedBarriers = useMemo<SolvedBarrier[]>(() => {
@@ -345,37 +321,6 @@ export function AnalysisView({
   }, [symbolDef.symbol, fanResult]);
 
   useEffect(() => {
-    if (!stats || koBands.length === 0) return;
-
-    if (koRetryToken === 0 && isKnockoutsFresh(cachedKo, stats.asOf)) {
-      setKoLoading(false);
-      setKoError(null);
-      return;
-    }
-
-    let cancelled = false;
-    setKoLoading(true);
-    setKoError(null);
-
-    fetchKnockoutsForBands(symbolDef, koBands, stats.asOf)
-      .then((fresh) => {
-        if (cancelled) return;
-        saveCachedKnockouts(symbolDef.symbol, fresh);
-        setCachedKo(fresh);
-        setKoLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setKoError(err instanceof Error ? err.message : 'Failed to load KO quotes');
-        setKoLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [symbolDef.symbol, stats?.asOf, koBands, koRetryToken]);
-
-  useEffect(() => {
     if (!stats || solvedBarriers.length === 0 || !m1ParamsKey) {
       setM1Loading(false);
       setM1Error(null);
@@ -424,7 +369,6 @@ export function AnalysisView({
     const uniqueIsins = Array.from(new Set(positions.map((p) => p.isin)));
     const cachedList: KnockoutCert[] = [];
     if (cachedM1Ko && cachedM1Ko.asOf === asOf) cachedList.push(...cachedM1Ko.certs);
-    if (cachedKo && cachedKo.asOf === asOf) cachedList.push(...cachedKo.certs);
 
     const hydrated: Record<string, PositionCertInfo> = {};
     const toFetch: string[] = [];
@@ -490,7 +434,7 @@ export function AnalysisView({
     return () => {
       cancelled = true;
     };
-  }, [positions, stats?.asOf, cachedKo, cachedM1Ko, posCertRetryToken]);
+  }, [positions, stats?.asOf, cachedM1Ko, posCertRetryToken]);
 
   const computePosProbs = (
     cert: PositionCertInfo,
@@ -534,15 +478,6 @@ export function AnalysisView({
     };
   }, [selectedPositionId, positions, posCerts, stats?.spot, marketCtx, solverSettings.financingRate]);
 
-  const certsBySlot = useMemo(() => {
-    const map = new Map<string, KnockoutCert>();
-    if (!cachedKo || !stats || cachedKo.asOf !== stats.asOf) return map;
-    for (const cert of cachedKo.certs) {
-      map.set(`${cert.direction}:${cert.bandKey}`, cert);
-    }
-    return map;
-  }, [cachedKo, stats?.asOf]);
-
   const m1CertsBySlot = useMemo(() => {
     const map = new Map<string, KnockoutCert>();
     if (
@@ -573,12 +508,6 @@ export function AnalysisView({
       saveSolverSettings(next);
       return next;
     });
-  }
-
-  function cycleOverlayMode() {
-    const idx = OVERLAY_ORDER.indexOf(solverSettings.chartOverlay);
-    const next = OVERLAY_ORDER[(idx + 1) % OVERLAY_ORDER.length];
-    updateSolverSettings({ chartOverlay: next });
   }
 
   async function handleCopyIsin(isin: string) {
@@ -727,29 +656,6 @@ export function AnalysisView({
     );
   }
 
-  function renderBandSlot(band: VolatilityBand, direction: Direction, spot: number) {
-    const cert = certsBySlot.get(`${direction}:${band.key}`);
-    if (!cert) {
-      return (
-        <div key={`${direction}:${band.key}`} class="ko-card ko-card--empty">
-          <span class="ko-band-tag">
-            <span class="vol-dot" style={{ backgroundColor: BAND_COLORS[band.key] }} />
-            <span>{band.label}</span>
-          </span>
-          <span class="ko-spread">{koLoading ? 'Loading…' : 'No KO ≤ 1%'}</span>
-        </div>
-      );
-    }
-
-    return renderKoCard({
-      key: cert.isin,
-      label: band.label,
-      dotColor: BAND_COLORS[cert.bandKey],
-      cert,
-      spot,
-    });
-  }
-
   function renderSolvedSlot(barrier: SolvedBarrier, spot: number) {
     const cert = m1CertsBySlot.get(`${barrier.direction}:${barrier.key}`);
     if (!cert) {
@@ -823,17 +729,11 @@ export function AnalysisView({
         ? `${Math.round(marketCtx.autoTargetP * 100)}%`
         : '—';
 
-  const statusText = m1Loading
-    ? 'Updating M1 quotes…'
-    : koLoading
-      ? 'Updating KO quotes…'
-      : null;
+  const statusText = m1Loading ? 'Updating M1 quotes…' : null;
 
   const statusError = m1Error
     ? { message: m1Error, retry: () => setM1RetryToken((n) => n + 1) }
-    : koError
-      ? { message: koError, retry: () => setKoRetryToken((n) => n + 1) }
-      : null;
+    : null;
 
   return (
     <div class="view">
@@ -889,13 +789,11 @@ export function AnalysisView({
               decimals={symbolDef.decimals}
               candles={candles}
               fanPoints={fan?.points ?? []}
-              bands={bands}
               solvedBarriers={solvedBarriers}
-              overlayMode={solverSettings.chartOverlay}
               selectedPosition={selectedPositionChart}
             />
             <div class="chart-status">
-              {selectedPositionChart ? (
+              {selectedPositionChart && (
                 <button
                   type="button"
                   class={`chart-badge chart-overlay-btn num ${
@@ -912,15 +810,6 @@ export function AnalysisView({
                     ? ` · P1M ${selectedPositionChart.prob1mPct.toFixed(1)}% · P1Q ${selectedPositionChart.prob1qPct.toFixed(1)}%`
                     : ' · KO'}{' '}
                   · ×
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  class="chart-badge chart-overlay-btn"
-                  aria-label={`Chart overlay mode ${OVERLAY_LABELS[solverSettings.chartOverlay]}`}
-                  onClick={cycleOverlayMode}
-                >
-                  {OVERLAY_LABELS[solverSettings.chartOverlay]}
                 </button>
               )}
               {isLoading ? (
@@ -1123,8 +1012,6 @@ export function AnalysisView({
                   </div>
                   <div class="ko-list">
                     {renderM1ColumnSection('short', stats.spot)}
-                    {koBands.length > 0 && <div class="ko-section-divider">±2σ</div>}
-                    {koBands.map((band) => renderBandSlot(band, 'short', stats.spot))}
                   </div>
                 </div>
                 <div class="ko-column">
@@ -1134,8 +1021,6 @@ export function AnalysisView({
                   </div>
                   <div class="ko-list">
                     {renderM1ColumnSection('long', stats.spot)}
-                    {koBands.length > 0 && <div class="ko-section-divider">±2σ</div>}
-                    {koBands.map((band) => renderBandSlot(band, 'long', stats.spot))}
                   </div>
                 </div>
               </div>

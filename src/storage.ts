@@ -1,10 +1,9 @@
 import type {
+  BarrierHorizonKey,
   CachedEod,
   CachedFan,
-  CachedKnockouts,
   CachedSolvedKnockouts,
   Candle,
-  ChartOverlayMode,
   Direction,
   FanPoint,
   FinancingRatePreset,
@@ -14,13 +13,11 @@ import type {
   PositionCertInfo,
   SolverSettings,
   TargetPMode,
-  VolatilityWindowKey,
 } from './types';
 
 const HISTORY_KEY = 'pk.history.v1';
 const EOD_KEY_PREFIX = 'pk.eod.v2.';
 const FAN_KEY_PREFIX = 'pk.fan.v1.';
-const KO_KEY_PREFIX = 'pk.ko.v1.';
 const M1_KO_KEY_PREFIX = 'pk.m1ko.v1.';
 const POSITIONS_KEY_PREFIX = 'pk.positions.v1.';
 const POS_CERT_KEY_PREFIX = 'pk.poscert.v1.';
@@ -28,16 +25,14 @@ const SOLVER_SETTINGS_KEY = 'pk.solver.v1';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{10}$/;
 const VALID_ISSUERS = new Set<IssuerId>(['HSBC', 'SG', 'UBS', 'VON']);
-const VALID_WINDOWS = new Set<VolatilityWindowKey>(['1y', '1q', '1m']);
+const VALID_HORIZONS = new Set<BarrierHorizonKey>(['1q', '1m']);
 const VALID_DIRECTIONS = new Set<Direction>(['long', 'short']);
 const VALID_TARGET_P_MODES = new Set<TargetPMode>(['auto', 0.05, 0.02, 0.01]);
 const VALID_FINANCING_RATES = new Set<FinancingRatePreset>([0, 0.045, 0.07]);
-const VALID_CHART_OVERLAYS = new Set<ChartOverlayMode>(['both', 'm1', 'sigma']);
 
 export const DEFAULT_SOLVER_SETTINGS: SolverSettings = {
   targetPMode: 'auto',
   financingRate: 0.045,
-  chartOverlay: 'both',
 };
 
 function isPositiveFinite(value: unknown): value is number {
@@ -221,7 +216,7 @@ function isValidKnockoutCert(item: unknown): item is KnockoutCert {
     typeof c.issuer === 'string' &&
     VALID_ISSUERS.has(c.issuer as IssuerId) &&
     typeof c.bandKey === 'string' &&
-    VALID_WINDOWS.has(c.bandKey as VolatilityWindowKey) &&
+    VALID_HORIZONS.has(c.bandKey as BarrierHorizonKey) &&
     typeof c.direction === 'string' &&
     VALID_DIRECTIONS.has(c.direction as Direction) &&
     isPositiveFinite(c.leverage) &&
@@ -233,45 +228,6 @@ function isValidKnockoutCert(item: unknown): item is KnockoutCert {
     Number.isFinite(c.spreadPct) &&
     c.spreadPct >= 0
   );
-}
-
-function isValidCachedKnockouts(data: unknown): data is CachedKnockouts {
-  if (!data || typeof data !== 'object') return false;
-  const d = data as Partial<CachedKnockouts>;
-  if (
-    typeof d.asOf !== 'string' ||
-    !ISO_DATE_RE.test(d.asOf) ||
-    typeof d.fetchedAt !== 'number' ||
-    !Number.isFinite(d.fetchedAt) ||
-    !Array.isArray(d.certs)
-  ) {
-    return false;
-  }
-
-  for (const item of d.certs) {
-    if (!isValidKnockoutCert(item)) return false;
-  }
-
-  return true;
-}
-
-export function loadCachedKnockouts(symbol: string): CachedKnockouts | null {
-  try {
-    const raw = localStorage.getItem(`${KO_KEY_PREFIX}${symbol}`);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    return isValidCachedKnockouts(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveCachedKnockouts(symbol: string, data: CachedKnockouts): void {
-  try {
-    localStorage.setItem(`${KO_KEY_PREFIX}${symbol}`, JSON.stringify(data));
-  } catch {
-    // Ignore storage quota or private-mode errors
-  }
 }
 
 export function loadSolverSettings(): SolverSettings {
@@ -290,10 +246,6 @@ export function loadSolverSettings(): SolverSettings {
         s.financingRate !== undefined && VALID_FINANCING_RATES.has(s.financingRate)
           ? s.financingRate
           : DEFAULT_SOLVER_SETTINGS.financingRate,
-      chartOverlay:
-        s.chartOverlay !== undefined && VALID_CHART_OVERLAYS.has(s.chartOverlay)
-          ? s.chartOverlay
-          : DEFAULT_SOLVER_SETTINGS.chartOverlay,
     };
   } catch {
     return { ...DEFAULT_SOLVER_SETTINGS };

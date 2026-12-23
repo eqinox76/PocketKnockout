@@ -864,26 +864,6 @@ button {
   color: var(--muted);
 }
 
-.ko-section-divider {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 2px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-
-.ko-section-divider::before,
-.ko-section-divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--border);
-}
-
 .positions-section {
   flex-shrink: 0;
   margin-top: 12px;

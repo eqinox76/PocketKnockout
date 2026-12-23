@@ -7,7 +7,6 @@ import {
   loadAllCachedEod,
   loadCachedEod,
   loadCachedFan,
-  loadCachedKnockouts,
   loadCachedSolvedKnockouts,
   loadHistory,
   loadPositionCert,
@@ -18,7 +17,6 @@ import {
   recordHistory,
   saveCachedEod,
   saveCachedFan,
-  saveCachedKnockouts,
   saveCachedSolvedKnockouts,
   savePositionCert,
   savePositions,
@@ -27,7 +25,6 @@ import {
 import type {
   CachedEod,
   CachedFan,
-  CachedKnockouts,
   CachedSolvedKnockouts,
   KoPosition,
   PositionCertInfo,
@@ -199,62 +196,6 @@ test('fan storage persists, reloads, and rejects invalid percentile ordering', (
   });
 });
 
-test('knockout storage persists, reloads, and rejects invalid certificates', () => {
-  withMockLocalStorage((store) => {
-    const sample: CachedKnockouts = {
-      asOf: '2026-12-18',
-      fetchedAt: 1_766_130_000_000,
-      certs: [
-        {
-          isin: 'DE000VJ70064',
-          issuer: 'VON',
-          bandKey: '1m',
-          direction: 'long',
-          leverage: 7.31,
-          koBarrier: 22001.7286,
-          bid: 34.73,
-          ask: 34.74,
-          spreadPct: 0.028785,
-        },
-      ],
-    };
-
-    saveCachedKnockouts('DAX', sample);
-    assert.deepEqual(loadCachedKnockouts('DAX'), sample);
-    assert.equal(loadCachedKnockouts('SPX'), null);
-
-    // Reject ask < bid
-    store.set(
-      'pk.ko.v1.DAX',
-      JSON.stringify({
-        ...sample,
-        certs: [{ ...sample.certs[0], bid: 35.0, ask: 34.0 }],
-      }),
-    );
-    assert.equal(loadCachedKnockouts('DAX'), null);
-
-    // Reject unknown issuer
-    store.set(
-      'pk.ko.v1.DAX',
-      JSON.stringify({
-        ...sample,
-        certs: [{ ...sample.certs[0], issuer: 'OTHER' }],
-      }),
-    );
-    assert.equal(loadCachedKnockouts('DAX'), null);
-
-    // Reject bad ISIN
-    store.set(
-      'pk.ko.v1.DAX',
-      JSON.stringify({
-        ...sample,
-        certs: [{ ...sample.certs[0], isin: 'BAD' }],
-      }),
-    );
-    assert.equal(loadCachedKnockouts('DAX'), null);
-  });
-});
-
 test('solver settings persist, reload, and fall back safely on invalid values', () => {
   withMockLocalStorage((store) => {
     assert.deepEqual(loadSolverSettings(), DEFAULT_SOLVER_SETTINGS);
@@ -262,7 +203,6 @@ test('solver settings persist, reload, and fall back safely on invalid values', 
     const custom = {
       targetPMode: 0.02 as const,
       financingRate: 0.07 as const,
-      chartOverlay: 'm1' as const,
     };
     saveSolverSettings(custom);
     assert.deepEqual(loadSolverSettings(), custom);
@@ -272,13 +212,11 @@ test('solver settings persist, reload, and fall back safely on invalid values', 
       JSON.stringify({
         targetPMode: 0.99,
         financingRate: 0.07,
-        chartOverlay: 'invalid',
       }),
     );
     assert.deepEqual(loadSolverSettings(), {
       targetPMode: DEFAULT_SOLVER_SETTINGS.targetPMode,
       financingRate: 0.07,
-      chartOverlay: DEFAULT_SOLVER_SETTINGS.chartOverlay,
     });
 
     store.set('pk.solver.v1', '{broken');

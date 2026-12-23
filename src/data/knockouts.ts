@@ -1,15 +1,12 @@
 import { CapacitorHttp } from '@capacitor/core';
 import type {
-  CachedKnockouts,
   Direction,
   KnockoutCert,
   PositionCertInfo,
   SymbolDef,
-  VolatilityBand,
 } from '../types';
 import {
   computeSpreadPct,
-  getBandTargetRanges,
   parseGermanNumber,
   parseHsbcSnapshotResponse,
   parseHsbcUidlResponse,
@@ -477,20 +474,6 @@ export async function fetchKnockoutsForTargets(
   }
 
   return selectBestKnockoutsForTargets(allCandidates, targets);
-}
-
-export async function fetchKnockoutsForBands(
-  symbolDef: SymbolDef,
-  bands: readonly VolatilityBand[],
-  asOf: string,
-): Promise<CachedKnockouts> {
-  const targets = getBandTargetRanges(bands);
-  const certs = await fetchKnockoutsForTargets(symbolDef, targets);
-  return {
-    asOf,
-    fetchedAt: Date.now(),
-    certs,
-  };
 }
 
 async function fetchSgByIsin(isin: string): Promise<RawPositionCert | null> {

@@ -22,19 +22,13 @@ export interface SymbolIssuerIds {
 export interface KnockoutCert {
   isin: string;
   issuer: IssuerId;
-  bandKey: VolatilityWindowKey;
+  bandKey: BarrierHorizonKey;
   direction: Direction;
   leverage: number;
   koBarrier: number;
   bid: number;
   ask: number;
   spreadPct: number;
-}
-
-export interface CachedKnockouts {
-  asOf: string;
-  fetchedAt: number;
-  certs: KnockoutCert[];
 }
 
 export interface SymbolDef {
@@ -52,20 +46,6 @@ export interface CachedEod {
   eodThrough: string;
   fetchedAt: number;
   trailingNullDate?: string;
-}
-
-export type VolatilityWindowKey = '1y' | '1q' | '1m';
-
-export interface VolatilityBand {
-  key: VolatilityWindowKey;
-  label: '1Y' | '1Q' | '1M';
-  horizonDays: number;
-  sampleReturns: number;
-  annualizedVol: number;
-  lower: number;
-  upper: number;
-  lowerPct: number;
-  upperPct: number;
 }
 
 export interface FanPoint {
@@ -149,12 +129,9 @@ export type TargetPMode = 'auto' | 0.05 | 0.02 | 0.01;
 
 export type FinancingRatePreset = 0 | 0.045 | 0.07;
 
-export type ChartOverlayMode = 'both' | 'm1' | 'sigma';
-
 export interface SolverSettings {
   targetPMode: TargetPMode;
   financingRate: FinancingRatePreset;
-  chartOverlay: ChartOverlayMode;
 }
 
 export interface CachedSolvedKnockouts {
