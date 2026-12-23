@@ -10,6 +10,7 @@ import {
   loadCachedKnockouts,
   loadCachedSolvedKnockouts,
   loadHistory,
+  loadPositionCert,
   loadPositions,
   loadSolverSettings,
   normalizeIsin,
@@ -19,6 +20,7 @@ import {
   saveCachedFan,
   saveCachedKnockouts,
   saveCachedSolvedKnockouts,
+  savePositionCert,
   savePositions,
   saveSolverSettings,
 } from '../src/storage.ts';
@@ -28,6 +30,7 @@ import type {
   CachedKnockouts,
   CachedSolvedKnockouts,
   KoPosition,
+  PositionCertInfo,
 } from '../src/types.ts';
 
 function withMockLocalStorage(run: (store: Map<string, string>) => void): void {
@@ -308,11 +311,11 @@ test('solved knockout storage persists, reloads, and rejects invalid records', (
   });
 });
 
-test('positions storage persists, cleans up empty lists, filters invalid items, and deduplicates by id', () => {
+test('positions storage persists, defaults legacy size to 1, cleans up empty lists, filters invalid items, and deduplicates by id', () => {
   withMockLocalStorage((store) => {
     const items: KoPosition[] = [
-      { id: 'pos-1', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 12.34 },
-      { id: 'pos-2', isin: 'DE000HS12345', buyDate: '2026-12-18', buyPrice: 0.085 },
+      { id: 'pos-1', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 12.34, size: 10 },
+      { id: 'pos-2', isin: 'DE000HS12345', buyDate: '2026-12-18', buyPrice: 0.085, size: 250.5 },
     ];
 
     assert.deepEqual(loadPositions('DAX'), []);
@@ -325,14 +328,21 @@ test('positions storage persists, cleans up empty lists, filters invalid items, 
       JSON.stringify([
         items[0],
         items[0],
-        { id: '', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 1 },
-        { id: 'bad-isin', isin: 'INVALID', buyDate: '2026-12-20', buyPrice: 1 },
-        { id: 'bad-date', isin: 'DE000VJ70064', buyDate: '2026-02-30', buyPrice: 1 },
-        { id: 'bad-price', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 0 },
+        { id: '', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 1, size: 1 },
+        { id: 'bad-isin', isin: 'INVALID', buyDate: '2026-12-20', buyPrice: 1, size: 1 },
+        { id: 'bad-date', isin: 'DE000VJ70064', buyDate: '2026-02-30', buyPrice: 1, size: 1 },
+        { id: 'bad-price', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 0, size: 1 },
+        { id: 'bad-size-zero', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 1, size: 0 },
+        { id: 'bad-size-neg', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 1, size: -2 },
+        { id: 'legacy-no-size', isin: 'DE000VJ70064', buyDate: '2026-12-19', buyPrice: 9.5 },
         items[1],
       ]),
     );
-    assert.deepEqual(loadPositions('DAX'), items);
+    assert.deepEqual(loadPositions('DAX'), [
+      items[0],
+      { id: 'legacy-no-size', isin: 'DE000VJ70064', buyDate: '2026-12-19', buyPrice: 9.5, size: 1 },
+      items[1],
+    ]);
 
     store.set('pk.positions.v1.DAX', '{broken');
     assert.deepEqual(loadPositions('DAX'), []);
@@ -341,6 +351,57 @@ test('positions storage persists, cleans up empty lists, filters invalid items, 
     assert.ok(store.has('pk.positions.v1.DAX'));
     savePositions('DAX', []);
     assert.equal(store.has('pk.positions.v1.DAX'), false);
+  });
+});
+
+test('position cert cache persists valid quoted and unquoted entries and rejects invalid data', () => {
+  withMockLocalStorage((store) => {
+    const quoted: PositionCertInfo = {
+      isin: 'DE000VJ70064',
+      issuer: 'VON',
+      direction: 'long',
+      leverage: 7.31,
+      koBarrier: 22001.7286,
+      bid: 34.73,
+      ask: 34.74,
+      spreadPct: 0.0288,
+      asOf: '2026-12-22',
+      fetchedAt: 1_766_400_000_000,
+    };
+    const unquoted: PositionCertInfo = {
+      ...quoted,
+      isin: 'DE000UL87L87',
+      issuer: 'UBS',
+      bid: null,
+      ask: null,
+      spreadPct: null,
+    };
+
+    assert.equal(loadPositionCert('DE000VJ70064'), null);
+    savePositionCert(quoted);
+    assert.deepEqual(loadPositionCert('DE000VJ70064'), quoted);
+    savePositionCert(unquoted);
+    assert.deepEqual(loadPositionCert('DE000UL87L87'), unquoted);
+
+    // Reject partial null quote
+    store.set('pk.poscert.v1.DE000VJ70064', JSON.stringify({ ...quoted, ask: null }));
+    assert.equal(loadPositionCert('DE000VJ70064'), null);
+
+    // Reject ask < bid
+    store.set('pk.poscert.v1.DE000VJ70064', JSON.stringify({ ...quoted, bid: 35, ask: 34 }));
+    assert.equal(loadPositionCert('DE000VJ70064'), null);
+
+    // Reject unknown issuer
+    store.set('pk.poscert.v1.DE000VJ70064', JSON.stringify({ ...quoted, issuer: 'BAD' }));
+    assert.equal(loadPositionCert('DE000VJ70064'), null);
+
+    // Reject bad ISIN / bad date / negative spread
+    store.set('pk.poscert.v1.DE000VJ70064', JSON.stringify({ ...quoted, isin: 'BAD' }));
+    assert.equal(loadPositionCert('DE000VJ70064'), null);
+    store.set('pk.poscert.v1.DE000VJ70064', JSON.stringify({ ...quoted, asOf: '2026-02-30' }));
+    assert.equal(loadPositionCert('DE000VJ70064'), null);
+    store.set('pk.poscert.v1.DE000VJ70064', JSON.stringify({ ...quoted, spreadPct: -1 }));
+    assert.equal(loadPositionCert('DE000VJ70064'), null);
   });
 });
 

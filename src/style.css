@@ -997,58 +997,104 @@ button {
   color: var(--muted);
 }
 
-.pos-card {
-  display: flex;
+.pos-card-wrap {
+  cursor: pointer;
+}
+
+.pos-card-wrap.ko-card--long.pos-card--selected {
+  border-color: var(--long);
+  background: rgba(46, 160, 67, 0.14);
+}
+
+.pos-card-wrap.ko-card--short.pos-card--selected {
+  border-color: var(--short);
+  background: rgba(248, 81, 73, 0.14);
+}
+
+.pos-card-top {
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.pos-card--copied {
-  border-color: #388bfd;
-  background: rgba(56, 139, 253, 0.14);
-}
-
-.pos-card-main {
-  flex: 1;
+.pos-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-align: left;
+}
+
+.pos-dir-pill {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.pos-dir-pill--long {
+  color: var(--long);
+  background: rgba(46, 160, 67, 0.16);
+}
+
+.pos-dir-pill--short {
+  color: var(--short);
+  background: rgba(248, 81, 73, 0.16);
 }
 
 .pos-isin {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
   letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.pos-meta {
-  font-size: 11px;
-  color: var(--muted);
+.pos-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pos-retry-btn {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--short);
+  background: rgba(248, 81, 73, 0.12);
+  border: 1px solid rgba(248, 81, 73, 0.4);
+}
+
+.pos-retry-btn:active {
+  background: rgba(248, 81, 73, 0.22);
 }
 
 .pos-delete-btn {
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 5px;
   color: var(--muted);
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1;
 }
 
 .pos-delete-btn:active {
   background: rgba(248, 81, 73, 0.16);
+  color: var(--short);
+}
+
+.chart-badge--long {
+  border-color: var(--long);
+  color: var(--long);
+}
+
+.chart-badge--short {
+  border-color: var(--short);
   color: var(--short);
 }

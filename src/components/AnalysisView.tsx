@@ -12,9 +12,14 @@ import {
   filterKnockoutBands,
   getSolvedBarrierTargetRanges,
   isKnockoutsFresh,
+  isPositionCertFresh,
   isSolvedKnockoutsFresh,
 } from '../data/knockoutLogic';
-import { fetchKnockoutsForBands, fetchKnockoutsForTargets } from '../data/knockouts';
+import {
+  fetchKnockoutByIsin,
+  fetchKnockoutsForBands,
+  fetchKnockoutsForTargets,
+} from '../data/knockouts';
 import { formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
 import { computeVolatilityBands } from '../data/volatility';
 import {
@@ -22,6 +27,7 @@ import {
   loadCachedFan,
   loadCachedKnockouts,
   loadCachedSolvedKnockouts,
+  loadPositionCert,
   loadPositions,
   loadSolverSettings,
   normalizeIsin,
@@ -29,6 +35,7 @@ import {
   saveCachedFan,
   saveCachedKnockouts,
   saveCachedSolvedKnockouts,
+  savePositionCert,
   savePositions,
   saveSolverSettings,
 } from '../storage';
@@ -43,6 +50,7 @@ import type {
   FinancingRatePreset,
   KnockoutCert,
   KoPosition,
+  PositionCertInfo,
   SolvedBarrier,
   SolverSettings,
   StretchState,
@@ -51,7 +59,7 @@ import type {
   VolatilityBand,
   VolState,
 } from '../types';
-import { BAND_COLORS, Chart } from './Chart';
+import { BAND_COLORS, Chart, type SelectedPositionChart } from './Chart';
 
 interface AnalysisViewProps {
   symbolDef: SymbolDef;
@@ -83,6 +91,16 @@ const OVERLAY_LABELS: Record<ChartOverlayMode, string> = {
 function formatEurPrice(value: number): string {
   const decimals = value < 0.1 ? 3 : 2;
   return `${value.toFixed(decimals)} €`;
+}
+
+function formatSignedEur(value: number): string {
+  const rounded = Number(value.toFixed(2));
+  const clean = Object.is(rounded, -0) ? 0 : rounded;
+  return `${clean > 0 ? '+' : ''}${clean.toFixed(2)} €`;
+}
+
+function formatPositionSize(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(4)));
 }
 
 function formatSignedNumber(value: number, decimals = 2): string {
@@ -215,10 +233,23 @@ export function AnalysisView({
   const [positions, setPositions] = useState<KoPosition[]>(() =>
     loadPositions(symbolDef.symbol),
   );
+  const [posCerts, setPosCerts] = useState<Record<string, PositionCertInfo>>(() => {
+    const map: Record<string, PositionCertInfo> = {};
+    for (const pos of positions) {
+      if (map[pos.isin]) continue;
+      const cached = loadPositionCert(pos.isin);
+      if (cached) map[pos.isin] = cached;
+    }
+    return map;
+  });
+  const [posCertLoading, setPosCertLoading] = useState<Record<string, boolean>>({});
+  const [posCertRetryToken, setPosCertRetryToken] = useState(0);
+  const [selectedPositionId, setSelectedPositionId] = useState<string | null>(null);
   const [addingPosition, setAddingPosition] = useState(false);
   const [posIsin, setPosIsin] = useState('');
   const [posDate, setPosDate] = useState(() => todayIsoDate());
   const [posPrice, setPosPrice] = useState('');
+  const [posSize, setPosSize] = useState('');
   const [posError, setPosError] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
 
@@ -385,6 +416,123 @@ export function AnalysisView({
     };
   }, [symbolDef.symbol, stats?.asOf, m1ParamsKey, m1RetryToken]);
 
+  useEffect(() => {
+    if (!stats?.asOf || positions.length === 0) return;
+
+    const asOf = stats.asOf;
+    const uniqueIsins = Array.from(new Set(positions.map((p) => p.isin)));
+    const cachedList: KnockoutCert[] = [];
+    if (cachedM1Ko && cachedM1Ko.asOf === asOf) cachedList.push(...cachedM1Ko.certs);
+    if (cachedKo && cachedKo.asOf === asOf) cachedList.push(...cachedKo.certs);
+
+    const hydrated: Record<string, PositionCertInfo> = {};
+    const toFetch: string[] = [];
+
+    for (const isin of uniqueIsins) {
+      const stored = loadPositionCert(isin);
+      if (isPositionCertFresh(stored, asOf) && stored) {
+        hydrated[isin] = stored;
+        continue;
+      }
+
+      const existing = cachedList.find((c) => c.isin === isin);
+      if (existing) {
+        const info: PositionCertInfo = {
+          isin: existing.isin,
+          issuer: existing.issuer,
+          direction: existing.direction,
+          leverage: existing.leverage,
+          koBarrier: existing.koBarrier,
+          bid: existing.bid,
+          ask: existing.ask,
+          spreadPct: existing.spreadPct,
+          asOf,
+          fetchedAt: Date.now(),
+        };
+        savePositionCert(info);
+        hydrated[isin] = info;
+        continue;
+      }
+
+      toFetch.push(isin);
+    }
+
+    if (Object.keys(hydrated).length > 0) {
+      setPosCerts((prev) => ({ ...prev, ...hydrated }));
+    }
+
+    if (toFetch.length === 0) return;
+
+    let cancelled = false;
+    setPosCertLoading((prev) => {
+      const next = { ...prev };
+      for (const isin of toFetch) next[isin] = true;
+      return next;
+    });
+
+    for (const isin of toFetch) {
+      fetchKnockoutByIsin(isin, asOf)
+        .then((info) => {
+          if (cancelled) return;
+          if (info) {
+            savePositionCert(info);
+            setPosCerts((prev) => ({ ...prev, [isin]: info }));
+          }
+          setPosCertLoading((prev) => ({ ...prev, [isin]: false }));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setPosCertLoading((prev) => ({ ...prev, [isin]: false }));
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [positions, stats?.asOf, cachedKo, cachedM1Ko, posCertRetryToken]);
+
+  const computePosProbs = (
+    cert: PositionCertInfo,
+  ): { prob1mPct: number | null; prob1qPct: number | null } => {
+    if (!stats || !marketCtx) return { prob1mPct: null, prob1qPct: null };
+    const prob1mPct =
+      computeKnockoutProbability({
+        spot: stats.spot,
+        barrier: cert.koBarrier,
+        direction: cert.direction,
+        sigma: marketCtx.yzVol1m,
+        horizonDays: 21,
+        financingRate: solverSettings.financingRate,
+      }) * 100;
+    const prob1qPct =
+      computeKnockoutProbability({
+        spot: stats.spot,
+        barrier: cert.koBarrier,
+        direction: cert.direction,
+        sigma: Math.max(marketCtx.yzVol1m, marketCtx.yzVol1q),
+        horizonDays: 63,
+        financingRate: solverSettings.financingRate,
+      }) * 100;
+    return { prob1mPct, prob1qPct };
+  };
+
+  const selectedPositionChart = useMemo<SelectedPositionChart | null>(() => {
+    if (!selectedPositionId) return null;
+    const pos = positions.find((p) => p.id === selectedPositionId);
+    if (!pos) return null;
+    const cert = posCerts[pos.isin];
+    if (!cert) return null;
+    const { prob1mPct, prob1qPct } = computePosProbs(cert);
+    return {
+      isin: pos.isin,
+      direction: cert.direction,
+      koBarrier: cert.koBarrier,
+      financingRate: solverSettings.financingRate,
+      prob1mPct,
+      prob1qPct,
+    };
+  }, [selectedPositionId, positions, posCerts, stats?.spot, marketCtx, solverSettings.financingRate]);
+
   const certsBySlot = useMemo(() => {
     const map = new Map<string, KnockoutCert>();
     if (!cachedKo || !stats || cachedKo.asOf !== stats.asOf) return map;
@@ -466,6 +614,7 @@ export function AnalysisView({
     setPosIsin('');
     setPosDate(todayIsoDate());
     setPosPrice('');
+    setPosSize('');
     setPosError(null);
     setAddingPosition(true);
   }
@@ -491,12 +640,18 @@ export function AnalysisView({
       setPosError('Enter a positive buy price');
       return;
     }
+    const size = parsePositionPrice(posSize);
+    if (size === null) {
+      setPosError('Enter a positive position size');
+      return;
+    }
 
     const entry: KoPosition = {
       id: crypto.randomUUID(),
       isin,
       buyDate: posDate,
       buyPrice: price,
+      size,
     };
     const next = [entry, ...positions].sort((a, b) => b.buyDate.localeCompare(a.buyDate));
     savePositions(symbolDef.symbol, next);
@@ -509,6 +664,9 @@ export function AnalysisView({
     const next = positions.filter((p) => p.id !== id);
     savePositions(symbolDef.symbol, next);
     setPositions(next);
+    if (selectedPositionId === id) {
+      setSelectedPositionId(null);
+    }
   }
 
   function renderKoCard({
@@ -705,16 +863,37 @@ export function AnalysisView({
               bands={bands}
               solvedBarriers={solvedBarriers}
               overlayMode={solverSettings.chartOverlay}
+              selectedPosition={selectedPositionChart}
             />
             <div class="chart-status">
-              <button
-                type="button"
-                class="chart-badge chart-overlay-btn"
-                aria-label={`Chart overlay mode ${OVERLAY_LABELS[solverSettings.chartOverlay]}`}
-                onClick={cycleOverlayMode}
-              >
-                {OVERLAY_LABELS[solverSettings.chartOverlay]}
-              </button>
+              {selectedPositionChart ? (
+                <button
+                  type="button"
+                  class={`chart-badge chart-overlay-btn num ${
+                    selectedPositionChart.direction === 'long'
+                      ? 'chart-badge--long'
+                      : 'chart-badge--short'
+                  }`}
+                  aria-label="Clear selected position from chart"
+                  onClick={() => setSelectedPositionId(null)}
+                >
+                  {selectedPositionChart.direction === 'long' ? 'LONG' : 'SHORT'}
+                  {selectedPositionChart.prob1mPct !== null &&
+                  selectedPositionChart.prob1qPct !== null
+                    ? ` · P1M ${selectedPositionChart.prob1mPct.toFixed(1)}% · P1Q ${selectedPositionChart.prob1qPct.toFixed(1)}%`
+                    : ' · KO'}{' '}
+                  · ×
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  class="chart-badge chart-overlay-btn"
+                  aria-label={`Chart overlay mode ${OVERLAY_LABELS[solverSettings.chartOverlay]}`}
+                  onClick={cycleOverlayMode}
+                >
+                  {OVERLAY_LABELS[solverSettings.chartOverlay]}
+                </button>
+              )}
               {isLoading ? (
                 <span class="chart-badge">Updating…</span>
               ) : error ? (
@@ -967,13 +1146,6 @@ export function AnalysisView({
                 />
                 <div class="pos-form-row">
                   <input
-                    type="date"
-                    class="pos-input num"
-                    value={posDate}
-                    onInput={(e) => setPosDate(e.currentTarget.value)}
-                    aria-label="Buy date"
-                  />
-                  <input
                     type="text"
                     inputMode="decimal"
                     class="pos-input num"
@@ -982,7 +1154,23 @@ export function AnalysisView({
                     placeholder="Price (€)"
                     aria-label="Buy price in EUR"
                   />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    class="pos-input num"
+                    value={posSize}
+                    onInput={(e) => setPosSize(e.currentTarget.value)}
+                    placeholder="Size"
+                    aria-label="Position size"
+                  />
                 </div>
+                <input
+                  type="date"
+                  class="pos-input num"
+                  value={posDate}
+                  onInput={(e) => setPosDate(e.currentTarget.value)}
+                  aria-label="Buy date"
+                />
                 {posError && <div class="pos-form-error">{posError}</div>}
                 <div class="pos-form-actions">
                   <button type="button" class="pos-btn" onClick={cancelAddPosition}>
@@ -999,31 +1187,143 @@ export function AnalysisView({
               {positions.length === 0 && !addingPosition ? (
                 <div class="pos-empty">No positions yet</div>
               ) : (
-                positions.map((pos) => (
-                  <div
-                    key={pos.id}
-                    class={`pos-card ${copiedIsin === pos.isin ? 'pos-card--copied' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      class="pos-card-main"
-                      onClick={() => void handleCopyIsin(pos.isin)}
+                positions.map((pos) => {
+                  const cert = posCerts[pos.isin] ?? null;
+                  const loading = Boolean(posCertLoading[pos.isin]);
+                  const isSelected = selectedPositionId === pos.id;
+                  const cost = pos.size * pos.buyPrice;
+                  const sizePriceDate = `${formatPositionSize(pos.size)} × ${formatEurPrice(pos.buyPrice)} · ${pos.buyDate}`;
+
+                  if (!cert) {
+                    return (
+                      <div key={pos.id} class="ko-card pos-card-wrap">
+                        <div class="ko-card-row pos-card-top">
+                          <span class="pos-isin num">{pos.isin}</span>
+                          <div class="pos-card-actions">
+                            {loading ? (
+                              <span class="ko-spread">Loading…</span>
+                            ) : (
+                              <button
+                                type="button"
+                                class="pos-retry-btn"
+                                onClick={() => setPosCertRetryToken((n) => n + 1)}
+                              >
+                                Retry
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              class="pos-delete-btn"
+                              aria-label={`Delete position ${pos.isin}`}
+                              onClick={() => handleDeletePosition(pos.id)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                        <div class="ko-card-row ko-price-row num">
+                          <span>{sizePriceDate}</span>
+                          <span>Cost {formatEurPrice(cost)}</span>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const dirClass =
+                    cert.direction === 'long' ? 'ko-card--long' : 'ko-card--short';
+                  const dirPillClass =
+                    cert.direction === 'long' ? 'pos-dir-pill--long' : 'pos-dir-pill--short';
+                  const distPct =
+                    stats && stats.spot !== 0
+                      ? ((cert.koBarrier - stats.spot) / stats.spot) * 100
+                      : null;
+                  const { prob1mPct, prob1qPct } = computePosProbs(cert);
+                  const pnlEur =
+                    cert.bid !== null ? (cert.bid - pos.buyPrice) * pos.size : null;
+                  const pnlPct =
+                    cert.bid !== null && pos.buyPrice > 0
+                      ? ((cert.bid - pos.buyPrice) / pos.buyPrice) * 100
+                      : null;
+                  const toggleSelect = () =>
+                    setSelectedPositionId((prev) => (prev === pos.id ? null : pos.id));
+
+                  return (
+                    <div
+                      key={pos.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={isSelected}
+                      class={`ko-card pos-card-wrap ${dirClass} ${
+                        isSelected ? 'pos-card--selected' : ''
+                      }`}
+                      onClick={toggleSelect}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleSelect();
+                        }
+                      }}
                     >
-                      <span class="pos-isin num">{pos.isin}</span>
-                      <span class="pos-meta num">
-                        {pos.buyDate} · {formatEurPrice(pos.buyPrice)}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      class="pos-delete-btn"
-                      aria-label={`Delete position ${pos.isin}`}
-                      onClick={() => handleDeletePosition(pos.id)}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))
+                      <div class="ko-card-row pos-card-top">
+                        <span class="pos-title-group">
+                          <span class={`pos-dir-pill ${dirPillClass}`}>
+                            {cert.direction === 'long' ? 'LONG' : 'SHORT'}
+                          </span>
+                          <span class="ko-leverage num">{cert.leverage.toFixed(1)}x</span>
+                          <span class="pos-isin num">{pos.isin}</span>
+                        </span>
+                        <div class="pos-card-actions">
+                          <span class="ko-spread num">
+                            <span class="ko-issuer">{cert.issuer}</span>
+                            {cert.spreadPct !== null
+                              ? ` Spr ${cert.spreadPct.toFixed(2)}%`
+                              : ''}
+                          </span>
+                          <button
+                            type="button"
+                            class="pos-delete-btn"
+                            aria-label={`Delete position ${pos.isin}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDeletePosition(pos.id);
+                            }}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                      <div class="ko-card-row">
+                        <span class="ko-barrier num">
+                          KO {formatPrice(cert.koBarrier, symbolDef.decimals)}
+                          {distPct !== null && (
+                            <span class="ko-distance"> ({formatSignedPct(distPct)})</span>
+                          )}
+                        </span>
+                        {prob1mPct !== null && prob1qPct !== null && (
+                          <span class="ko-price-row num">
+                            KO prob{' '}
+                            <span class="ko-prob">
+                              1M {prob1mPct.toFixed(1)}% · 1Q {prob1qPct.toFixed(1)}%
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                      <div class="ko-card-row ko-price-row num">
+                        <span>{sizePriceDate}</span>
+                        {cert.bid !== null && pnlEur !== null && pnlPct !== null ? (
+                          <span>
+                            Bid {formatEurPrice(cert.bid)}{' '}
+                            <span class={pnlEur >= 0 ? 'pct-long' : 'pct-short'}>
+                              ({formatSignedEur(pnlEur)} / {formatSignedPct(pnlPct, 1)})
+                            </span>
+                          </span>
+                        ) : (
+                          <span>Cost {formatEurPrice(cost)}</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>

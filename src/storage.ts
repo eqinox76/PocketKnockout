@@ -11,6 +11,7 @@ import type {
   IssuerId,
   KnockoutCert,
   KoPosition,
+  PositionCertInfo,
   SolverSettings,
   TargetPMode,
   VolatilityWindowKey,
@@ -22,6 +23,7 @@ const FAN_KEY_PREFIX = 'pk.fan.v1.';
 const KO_KEY_PREFIX = 'pk.ko.v1.';
 const M1_KO_KEY_PREFIX = 'pk.m1ko.v1.';
 const POSITIONS_KEY_PREFIX = 'pk.positions.v1.';
+const POS_CERT_KEY_PREFIX = 'pk.poscert.v1.';
 const SOLVER_SETTINGS_KEY = 'pk.solver.v1';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{10}$/;
@@ -367,18 +369,34 @@ export function isValidIsoDate(raw: string): boolean {
   );
 }
 
-function isValidKoPosition(item: unknown): item is KoPosition {
-  if (!item || typeof item !== 'object') return false;
+function parseKoPosition(item: unknown): KoPosition | null {
+  if (!item || typeof item !== 'object') return null;
   const p = item as Partial<KoPosition>;
-  return (
-    typeof p.id === 'string' &&
-    p.id.length > 0 &&
-    typeof p.isin === 'string' &&
-    ISIN_RE.test(p.isin) &&
-    typeof p.buyDate === 'string' &&
-    isValidIsoDate(p.buyDate) &&
-    isPositiveFinite(p.buyPrice)
-  );
+  if (
+    typeof p.id !== 'string' ||
+    p.id.length === 0 ||
+    typeof p.isin !== 'string' ||
+    !ISIN_RE.test(p.isin) ||
+    typeof p.buyDate !== 'string' ||
+    !isValidIsoDate(p.buyDate) ||
+    !isPositiveFinite(p.buyPrice)
+  ) {
+    return null;
+  }
+
+  let size = 1;
+  if (p.size !== undefined) {
+    if (!isPositiveFinite(p.size)) return null;
+    size = p.size;
+  }
+
+  return {
+    id: p.id,
+    isin: p.isin,
+    buyDate: p.buyDate,
+    buyPrice: p.buyPrice,
+    size,
+  };
 }
 
 export function loadPositions(symbol: string): KoPosition[] {
@@ -391,9 +409,10 @@ export function loadPositions(symbol: string): KoPosition[] {
     const seen = new Set<string>();
     const result: KoPosition[] = [];
     for (const item of parsed) {
-      if (isValidKoPosition(item) && !seen.has(item.id)) {
-        seen.add(item.id);
-        result.push(item);
+      const pos = parseKoPosition(item);
+      if (pos && !seen.has(pos.id)) {
+        seen.add(pos.id);
+        result.push(pos);
       }
     }
     return result;
@@ -410,6 +429,57 @@ export function savePositions(symbol: string, positions: readonly KoPosition[]):
     } else {
       localStorage.setItem(key, JSON.stringify(positions));
     }
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function isValidPositionCertInfo(data: unknown): data is PositionCertInfo {
+  if (!data || typeof data !== 'object') return false;
+  const c = data as Partial<PositionCertInfo>;
+  if (
+    typeof c.isin !== 'string' ||
+    !ISIN_RE.test(c.isin) ||
+    typeof c.issuer !== 'string' ||
+    !VALID_ISSUERS.has(c.issuer as IssuerId) ||
+    typeof c.direction !== 'string' ||
+    !VALID_DIRECTIONS.has(c.direction as Direction) ||
+    !isPositiveFinite(c.leverage) ||
+    !isPositiveFinite(c.koBarrier) ||
+    typeof c.asOf !== 'string' ||
+    !isValidIsoDate(c.asOf) ||
+    typeof c.fetchedAt !== 'number' ||
+    !Number.isFinite(c.fetchedAt)
+  ) {
+    return false;
+  }
+
+  const allNull = c.bid === null && c.ask === null && c.spreadPct === null;
+  const allValid =
+    isPositiveFinite(c.bid) &&
+    isPositiveFinite(c.ask) &&
+    c.ask >= c.bid &&
+    typeof c.spreadPct === 'number' &&
+    Number.isFinite(c.spreadPct) &&
+    c.spreadPct >= 0;
+
+  return allNull || allValid;
+}
+
+export function loadPositionCert(isin: string): PositionCertInfo | null {
+  try {
+    const raw = localStorage.getItem(`${POS_CERT_KEY_PREFIX}${isin}`);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return isValidPositionCertInfo(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePositionCert(info: PositionCertInfo): void {
+  try {
+    localStorage.setItem(`${POS_CERT_KEY_PREFIX}${info.isin}`, JSON.stringify(info));
   } catch {
     // Ignore storage quota or private-mode errors
   }

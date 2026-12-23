@@ -3,6 +3,7 @@ import type {
   CachedKnockouts,
   Direction,
   KnockoutCert,
+  PositionCertInfo,
   SymbolDef,
   VolatilityBand,
 } from '../types';
@@ -10,13 +11,16 @@ import {
   computeSpreadPct,
   getBandTargetRanges,
   parseGermanNumber,
+  parseHsbcSnapshotResponse,
   parseHsbcUidlResponse,
   parseSgSearchResponse,
+  parseUbsDetailResponse,
   parseUbsListResponse,
   parseVontobelSearchResponse,
   selectBestKnockoutsForTargets,
   type BandTarget,
   type RawKnockoutCandidate,
+  type RawPositionCert,
   type UbsPendingPush,
 } from './knockoutLogic';
 
@@ -31,6 +35,11 @@ const HSBC_COMPONENTS = encodeURIComponent(
   btoa("filter:ResponsiveFilteredTable('PageKnockOut')"),
 );
 const HSBC_PAGEPATH = encodeURIComponent(HSBC_PAGE_URL);
+const HSBC_DETAIL_PAGE_URL = `${HSBC_ORIGIN}/home/details`;
+const HSBC_DETAIL_COMPONENTS = encodeURIComponent(
+  btoa("isin:ResponsiveSnapshotComponent('false')"),
+);
+const HSBC_DETAIL_PAGEPATH = encodeURIComponent(HSBC_DETAIL_PAGE_URL);
 
 const SG_SEARCH_URL = 'https://www.sg-zertifikate.de/EmcWebApi/api/ProductSearch/Search';
 const SG_OPEN_END_TYPES = [47, 45] as const;
@@ -43,6 +52,7 @@ const VONTOBEL_OPEN_END_SPECS: readonly { productType: 5 | 2; barrierProp: 10 | 
 
 const UBS_DISCLAIMER_URL = 'https://keyinvest-de.ubs.com/disclaimer/disclaimer-page/accept';
 const UBS_LIST_URL = 'https://keyinvest-de.ubs.com/api/v2/page-api/product/list';
+const UBS_DETAIL_URL = 'https://keyinvest-de.ubs.com/api/v2/page-api/product/detail/index/isin';
 const UBS_WS_URL = 'wss://solvians-push1.ubs.com/websocket';
 const UBS_WS_TIMEOUT_MS = 2_500;
 
@@ -458,5 +468,169 @@ export async function fetchKnockoutsForBands(
     asOf,
     fetchedAt: Date.now(),
     certs,
+  };
+}
+
+async function fetchSgByIsin(isin: string): Promise<RawPositionCert | null> {
+  const url = `${SG_SEARCH_URL}?FreeText=${encodeURIComponent(isin)}&PageNum=1&PageSize=5`;
+  const response = await CapacitorHttp.get({
+    url,
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': USER_AGENT,
+    },
+    connectTimeout: TIMEOUT_MS,
+    readTimeout: TIMEOUT_MS,
+  });
+
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`SG HTTP ${response.status}`);
+  }
+
+  const parsed = parseSgSearchResponse(parseJsonPayload(response.data));
+  return parsed.find((c) => c.isin === isin) ?? null;
+}
+
+async function fetchVontobelByIsin(isin: string): Promise<RawPositionCert | null> {
+  const results = await Promise.allSettled(
+    VONTOBEL_OPEN_END_SPECS.map((spec) =>
+      CapacitorHttp.post({
+        url: VONTOBEL_SEARCH_URL,
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'User-Agent': USER_AGENT,
+        },
+        data: {
+          productType: spec.productType,
+          page: 0,
+          pageSize: 5,
+          query: isin,
+        },
+        connectTimeout: TIMEOUT_MS,
+        readTimeout: TIMEOUT_MS,
+      }).then((response) => {
+        if (response.status < 200 || response.status >= 300) {
+          throw new Error(`Vontobel HTTP ${response.status}`);
+        }
+        return parseVontobelSearchResponse(parseJsonPayload(response.data), spec.productType);
+      }),
+    ),
+  );
+
+  for (const res of results) {
+    if (res.status !== 'fulfilled') continue;
+    const match = res.value.find((c) => c.isin === isin);
+    if (match) return match;
+  }
+
+  return null;
+}
+
+async function fetchUbsByIsin(isin: string): Promise<RawPositionCert | null> {
+  const cookie = await ensureUbsCookie();
+  const response = await CapacitorHttp.get({
+    url: `${UBS_DETAIL_URL}/${encodeURIComponent(isin)}`,
+    headers: {
+      Accept: 'application/json',
+      Cookie: cookie,
+      'User-Agent': USER_AGENT,
+    },
+    connectTimeout: TIMEOUT_MS,
+    readTimeout: TIMEOUT_MS,
+  });
+
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`UBS HTTP ${response.status}`);
+  }
+
+  const payload = parseJsonPayload(response.data);
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    (payload as { disclaimerAcceptanceRequired?: boolean }).disclaimerAcceptanceRequired
+  ) {
+    ubsCookieHeader = null;
+    throw new Error('UBS disclaimer cookie expired');
+  }
+
+  const parsed = parseUbsDetailResponse(payload, isin);
+  if (!parsed.cert) return null;
+
+  if (parsed.pendingPush) {
+    const pushed = await fetchUbsPushQuotes([parsed.pendingPush]);
+    if (pushed.length > 0) {
+      return {
+        ...parsed.cert,
+        bid: pushed[0].bid,
+        ask: pushed[0].ask,
+      };
+    }
+  }
+
+  return parsed.cert;
+}
+
+async function fetchHsbcByIsin(isin: string): Promise<RawPositionCert | null> {
+  const now = Date.now();
+  const vLoc = encodeURIComponent(`${HSBC_DETAIL_PAGE_URL}#!/isin:${isin}`);
+  const url = `${HSBC_ORIGIN}/web-htde-tip-zertifikate-main/?components=${HSBC_DETAIL_COMPONENTS}&pagepath=${HSBC_DETAIL_PAGEPATH}&ctx=&v-${now}`;
+  const body = `v-browserDetails=1&theme=hsbc&v-appId=myApp&v-sh=900&v-sw=1440&v-cw=1440&v-ch=900&v-curdate=${now}&v-tzo=-60&v-dstd=0&v-rtzo=-60&v-dston=false&v-vw=1440&v-vh=900&v-loc=${vLoc}`;
+
+  const response = await CapacitorHttp.post({
+    url,
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Origin: HSBC_ORIGIN,
+      Referer: HSBC_DETAIL_PAGE_URL,
+      'User-Agent': USER_AGENT,
+    },
+    data: body,
+    connectTimeout: TIMEOUT_MS,
+    readTimeout: TIMEOUT_MS,
+  });
+
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`HSBC HTTP ${response.status}`);
+  }
+
+  return parseHsbcSnapshotResponse(response.data, isin);
+}
+
+export async function fetchKnockoutByIsin(
+  isin: string,
+  asOf: string,
+): Promise<PositionCertInfo | null> {
+  const results = await Promise.allSettled([
+    fetchSgByIsin(isin),
+    fetchVontobelByIsin(isin),
+    fetchUbsByIsin(isin),
+    fetchHsbcByIsin(isin),
+  ]);
+
+  let fallback: RawPositionCert | null = null;
+  for (const res of results) {
+    if (res.status !== 'fulfilled' || !res.value) continue;
+    if (res.value.bid !== null && res.value.ask !== null) {
+      const spreadPct = computeSpreadPct(res.value.bid, res.value.ask);
+      return {
+        ...res.value,
+        spreadPct,
+        asOf,
+        fetchedAt: Date.now(),
+      };
+    }
+    if (!fallback) fallback = res.value;
+  }
+
+  if (!fallback) return null;
+
+  return {
+    ...fallback,
+    bid: null,
+    ask: null,
+    spreadPct: null,
+    asOf,
+    fetchedAt: Date.now(),
   };
 }

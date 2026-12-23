@@ -33,6 +33,7 @@ import { aggregateWeeklyFanPoints } from '../data/fan';
 import type {
   Candle,
   ChartOverlayMode,
+  Direction,
   FanPoint,
   MarketSignalMarker,
   SolvedBarrier,
@@ -64,6 +65,11 @@ const BAND_LINE_STYLES: Record<VolatilityWindowKey, LineStyle> = {
   '1m': LineStyle.Dashed,
 };
 
+const DIRECTION_COLORS: Record<Direction, string> = {
+  long: '#2ea043',
+  short: '#f85149',
+};
+
 const MIN_BAR_SPACING = 0.25;
 const TAP_MAX_DURATION_MS = 250;
 const DOUBLE_TAP_MAX_DELAY_MS = 300;
@@ -71,6 +77,15 @@ const TAP_MAX_MOVE_PX = 14;
 const DOUBLE_TAP_MAX_DIST_PX = 36;
 const ZOOM_SENSITIVITY_PX = 160;
 const MIN_VISIBLE_BARS = 5;
+
+export interface SelectedPositionChart {
+  isin: string;
+  direction: Direction;
+  koBarrier: number;
+  financingRate: number;
+  prob1mPct: number | null;
+  prob1qPct: number | null;
+}
 
 interface ChartProps {
   symbol: string;
@@ -80,6 +95,7 @@ interface ChartProps {
   bands: readonly VolatilityBand[];
   solvedBarriers: readonly SolvedBarrier[];
   overlayMode: ChartOverlayMode;
+  selectedPosition: SelectedPositionChart | null;
 }
 
 function buildBarrierSpecs(
@@ -97,6 +113,38 @@ function buildBarrierSpecs(
     asOf,
     futurePoints: buildBarrierDriftPoints(barrier, dailyFanPoints, activeFanPoints),
   }));
+}
+
+function buildActiveBarrierSpecs(
+  barriers: readonly SolvedBarrier[],
+  selectedPosition: SelectedPositionChart | null,
+  asOf: string,
+  dailyFanPoints: readonly FanPoint[],
+  activeFanPoints: readonly FanPoint[],
+  overlayMode: ChartOverlayMode,
+): BarrierDriftSpec[] {
+  if (!asOf) return [];
+  if (selectedPosition !== null) {
+    return [
+      {
+        color: DIRECTION_COLORS[selectedPosition.direction],
+        dashed: false,
+        barrier0: selectedPosition.koBarrier,
+        asOf,
+        futurePoints: buildBarrierDriftPoints(
+          {
+            direction: selectedPosition.direction,
+            barrier: selectedPosition.koBarrier,
+            financingRate: selectedPosition.financingRate,
+            horizonDays: Math.max(1, dailyFanPoints.length - 1),
+          },
+          dailyFanPoints,
+          activeFanPoints,
+        ),
+      },
+    ];
+  }
+  return buildBarrierSpecs(barriers, asOf, dailyFanPoints, activeFanPoints, overlayMode);
 }
 
 function toMedianLineData(points: readonly FanPoint[]) {
@@ -131,6 +179,7 @@ export function Chart({
   bands,
   solvedBarriers,
   overlayMode,
+  selectedPosition,
 }: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -158,6 +207,7 @@ export function Chart({
   const dailyTimelineRef = useRef<readonly string[]>([]);
   const weeklyTimelineRef = useRef<readonly string[]>([]);
   const solvedBarriersRef = useRef<readonly SolvedBarrier[]>(solvedBarriers);
+  const selectedPositionRef = useRef<SelectedPositionChart | null>(selectedPosition);
   const overlayModeRef = useRef<ChartOverlayMode>(overlayMode);
   const asOfRef = useRef<string>('');
   const resolutionRef = useRef<CandleResolution>('1d');
@@ -335,8 +385,9 @@ export function Chart({
         medianSeries.setData(toMedianLineData(nextFan));
         fanPrimitive.setPoints(nextFan);
         barrierPrimitive.setBarriers(
-          buildBarrierSpecs(
+          buildActiveBarrierSpecs(
             solvedBarriersRef.current,
+            selectedPositionRef.current,
             asOfRef.current,
             dailyFanRef.current,
             nextFan,
@@ -611,8 +662,9 @@ export function Chart({
         medianSeries.setData(toMedianLineData(activeFan));
         fanPrimitive.setPoints(activeFan);
         barrierPrimitive.setBarriers(
-          buildBarrierSpecs(
+          buildActiveBarrierSpecs(
             solvedBarriersRef.current,
+            selectedPositionRef.current,
             asOf,
             fanPoints,
             activeFan,
@@ -643,8 +695,9 @@ export function Chart({
     medianSeries.setData(toMedianLineData(activeFan));
     fanPrimitive.setPoints(activeFan);
     barrierPrimitive.setBarriers(
-      buildBarrierSpecs(
+      buildActiveBarrierSpecs(
         solvedBarriersRef.current,
+        selectedPositionRef.current,
         asOf,
         fanPoints,
         activeFan,
@@ -673,21 +726,56 @@ export function Chart({
 
   useEffect(() => {
     solvedBarriersRef.current = solvedBarriers;
+    selectedPositionRef.current = selectedPosition;
     overlayModeRef.current = overlayMode;
 
     const series = seriesRef.current;
+    const smaSeries = smaSeriesRef.current;
+    const stretchLowSeries = stretchLowSeriesRef.current;
+    const stretchHighSeries = stretchHighSeriesRef.current;
     const barrierPrimitive = barrierPrimitiveRef.current;
-    if (!series || !barrierPrimitive) return;
+    if (!series || !smaSeries || !stretchLowSeries || !stretchHighSeries || !barrierPrimitive) {
+      return;
+    }
+
+    const showNormal = selectedPosition === null;
+    smaSeries.applyOptions({ visible: showNormal });
+    stretchLowSeries.applyOptions({ visible: showNormal });
+    stretchHighSeries.applyOptions({ visible: showNormal });
 
     const activeFan = resolutionRef.current === '1w' ? weeklyFanPoints : fanPoints;
     barrierPrimitive.setBarriers(
-      buildBarrierSpecs(solvedBarriers, asOf, fanPoints, activeFan, overlayMode),
+      buildActiveBarrierSpecs(
+        solvedBarriers,
+        selectedPosition,
+        asOf,
+        fanPoints,
+        activeFan,
+        overlayMode,
+      ),
     );
 
     for (const line of priceLinesRef.current) {
       series.removePriceLine(line);
     }
     priceLinesRef.current = [];
+
+    if (selectedPosition !== null) {
+      priceLinesRef.current.push(
+        series.createPriceLine({
+          price: selectedPosition.koBarrier,
+          color: DIRECTION_COLORS[selectedPosition.direction],
+          lineWidth: 2,
+          lineVisible: false,
+          axisLabelVisible: true,
+          title:
+            selectedPosition.prob1mPct !== null
+              ? `KO · P ${selectedPosition.prob1mPct.toFixed(1)}%`
+              : 'KO',
+        }),
+      );
+      return;
+    }
 
     if (overlayMode === 'both' || overlayMode === 'm1') {
       for (const item of solvedBarriers) {
@@ -751,7 +839,17 @@ export function Chart({
         );
       }
     }
-  }, [symbol, decimals, bands, solvedBarriers, overlayMode, asOf, fanPoints, weeklyFanPoints]);
+  }, [
+    symbol,
+    decimals,
+    bands,
+    solvedBarriers,
+    selectedPosition,
+    overlayMode,
+    asOf,
+    fanPoints,
+    weeklyFanPoints,
+  ]);
 
   return (
     <div class="chart-wrap">

@@ -27,7 +27,7 @@ interface PixelBarrierDrift {
 }
 
 export function buildBarrierDriftPoints(
-  barrier: SolvedBarrier,
+  barrier: Pick<SolvedBarrier, 'direction' | 'barrier' | 'financingRate'> & { horizonDays: number },
   dailyFanPoints: readonly FanPoint[],
   activeFanPoints: readonly FanPoint[],
 ): { time: string; price: number }[] {

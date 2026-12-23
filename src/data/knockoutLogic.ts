@@ -4,6 +4,7 @@ import type {
   Direction,
   IssuerId,
   KnockoutCert,
+  PositionCertInfo,
   SolvedBarrier,
   VolatilityBand,
   VolatilityWindowKey,
@@ -19,6 +20,16 @@ export interface RawKnockoutCandidate {
   leverage: number;
   bid: number;
   ask: number;
+}
+
+export interface RawPositionCert {
+  isin: string;
+  issuer: IssuerId;
+  direction: Direction;
+  koBarrier: number;
+  leverage: number;
+  bid: number | null;
+  ask: number | null;
 }
 
 export interface BandTarget {
@@ -246,20 +257,7 @@ export function parseHsbcUidlResponse(
   payload: unknown,
   expectedDirection: Direction,
 ): RawKnockoutCandidate[] {
-  let uidlObj: unknown = null;
-
-  try {
-    if (typeof payload === 'string') {
-      const outer = JSON.parse(payload) as { uidl?: unknown };
-      uidlObj = typeof outer.uidl === 'string' ? JSON.parse(outer.uidl) : outer;
-    } else if (payload && typeof payload === 'object') {
-      const outer = payload as { uidl?: unknown };
-      uidlObj = typeof outer.uidl === 'string' ? JSON.parse(outer.uidl) : payload;
-    }
-  } catch {
-    return [];
-  }
-
+  const uidlObj = parseHsbcUidlObject(payload);
   if (!uidlObj) return [];
 
   const htmlFragments: string[] = [];
@@ -538,4 +536,195 @@ export function parseVontobelSearchResponse(
   }
 
   return candidates;
+}
+
+export function isPositionCertFresh(
+  cached: PositionCertInfo | null,
+  asOf: string,
+): boolean {
+  return cached !== null && cached.asOf === asOf;
+}
+
+function parseHsbcUidlObject(payload: unknown): unknown {
+  try {
+    if (typeof payload === 'string') {
+      const outer = JSON.parse(payload) as { uidl?: unknown };
+      return typeof outer.uidl === 'string' ? JSON.parse(outer.uidl) : outer;
+    }
+    if (payload && typeof payload === 'object') {
+      const outer = payload as { uidl?: unknown };
+      return typeof outer.uidl === 'string' ? JSON.parse(outer.uidl) : payload;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+const HSBC_KV_ROW_RE =
+  /<tr[^>]*>\s*<td[^>]*>([\s\S]*?)<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>\s*<\/tr>/gi;
+
+function stripHtmlTags(raw: string): string {
+  return raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\u00a0/g, ' ')
+    .trim();
+}
+
+export function parseHsbcSnapshotResponse(
+  payload: unknown,
+  expectedIsin: string,
+): RawPositionCert | null {
+  if (!ISIN_RE.test(expectedIsin)) return null;
+  const uidlObj = parseHsbcUidlObject(payload);
+  if (!uidlObj) return null;
+
+  const htmlFragments: string[] = [];
+  collectStrings(uidlObj, htmlFragments);
+  if (htmlFragments.length === 0) return null;
+
+  const serialized = JSON.stringify(uidlObj);
+  if (!serialized.includes(expectedIsin)) return null;
+
+  let koBarrier: number | null = null;
+  let direction: Direction | null = null;
+  let leverage: number | null = null;
+  let bid: number | null = null;
+  let ask: number | null = null;
+
+  for (const html of htmlFragments) {
+    HSBC_KV_ROW_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = HSBC_KV_ROW_RE.exec(html)) !== null) {
+      const label = stripHtmlTags(match[1]);
+      const valueHtml = match[2];
+
+      if (koBarrier === null && /^(?:Knock-out-Barriere|Stop-Loss-Barriere)$/i.test(label)) {
+        const parsed = parseGermanNumber(valueHtml);
+        if (parsed !== null && parsed > 0) koBarrier = parsed;
+      } else if (direction === null && /^Optionsscheintyp$/i.test(label)) {
+        const text = stripHtmlTags(valueHtml).toLowerCase();
+        if (text === 'call' || text === 'long') direction = 'long';
+        else if (text === 'put' || text === 'short') direction = 'short';
+      } else if (leverage === null && /^Hebel$/i.test(label)) {
+        const parsed = parseGermanNumber(valueHtml);
+        if (parsed !== null && parsed > 0) leverage = parsed;
+      } else if (bid === null && /^Geldkurs\*?$/i.test(label)) {
+        bid = parseGermanNumber(valueHtml);
+      } else if (ask === null && /^Briefkurs\*?$/i.test(label)) {
+        ask = parseGermanNumber(valueHtml);
+      }
+    }
+  }
+
+  if (direction === null || koBarrier === null || leverage === null) {
+    return null;
+  }
+
+  const hasValidQuote =
+    bid !== null && ask !== null && computeSpreadPct(bid, ask) !== null;
+
+  return {
+    isin: expectedIsin,
+    issuer: 'HSBC',
+    direction,
+    koBarrier,
+    leverage,
+    bid: hasValidQuote ? bid : null,
+    ask: hasValidQuote ? ask : null,
+  };
+}
+
+function readUbsFieldString(obj: Record<string, unknown> | undefined, field: string): string | null {
+  if (!obj) return null;
+  const val = readNestedValue(obj[field]);
+  return typeof val === 'string' ? val.trim() : null;
+}
+
+export function parseUbsDetailResponse(
+  payload: unknown,
+  expectedIsin: string,
+): {
+  cert: RawPositionCert | null;
+  pendingPush: (UbsPendingPush & { direction: Direction }) | null;
+} {
+  if (!ISIN_RE.test(expectedIsin) || !payload || typeof payload !== 'object') {
+    return { cert: null, pendingPush: null };
+  }
+
+  const data = (payload as { data?: Record<string, unknown> }).data;
+  if (!data || typeof data !== 'object') {
+    return { cert: null, pendingPush: null };
+  }
+
+  const left = data.instrumentDataLeft as { keyFacts?: { data?: Record<string, unknown> } } | undefined;
+  const right = data.instrumentDataRight as { keyFigures?: { data?: Record<string, unknown> } } | undefined;
+  const box = data.sellBuyBoxData as Record<string, unknown> | undefined;
+
+  const keyFacts = left?.keyFacts?.data;
+  const keyFigures = right?.keyFigures?.data;
+  if (!keyFacts) {
+    return { cert: null, pendingPush: null };
+  }
+
+  const actualIsin = readUbsFieldString(keyFacts, 'isin');
+  if (actualIsin !== expectedIsin) {
+    return { cert: null, pendingPush: null };
+  }
+
+  const typeText = readUbsFieldString(keyFacts, 'type') ?? '';
+  const direction: Direction | null =
+    /call|long/i.test(typeText) ? 'long' : /put|short/i.test(typeText) ? 'short' : null;
+  if (!direction) {
+    return { cert: null, pendingPush: null };
+  }
+
+  const koStr =
+    readUbsFieldString(keyFacts, 'koLevelRefCurAbsolute') ??
+    readUbsFieldString(keyFacts, 'financingLevelRefCurAbsolute');
+  const levStr = readUbsFieldString(keyFigures, 'leverage');
+  const koBarrier = koStr ? parseGermanNumber(koStr) : null;
+  const leverage = levStr ? parseGermanNumber(levStr) : null;
+
+  if (koBarrier === null || koBarrier <= 0 || leverage === null || leverage <= 0) {
+    return { cert: null, pendingPush: null };
+  }
+
+  const bid = box ? readUbsQuoteValue(box.bid) : null;
+  const ask = box ? readUbsQuoteValue(box.ask) : null;
+
+  if (bid !== null && ask !== null && computeSpreadPct(bid, ask) !== null) {
+    return {
+      cert: {
+        isin: expectedIsin,
+        issuer: 'UBS',
+        direction,
+        koBarrier,
+        leverage,
+        bid,
+        ask,
+      },
+      pendingPush: null,
+    };
+  }
+
+  const bidSub = box ? readUbsPushSub(box.bid) : null;
+  const askSub = box ? readUbsPushSub(box.ask) : null;
+
+  return {
+    cert: {
+      isin: expectedIsin,
+      issuer: 'UBS',
+      direction,
+      koBarrier,
+      leverage,
+      bid: null,
+      ask: null,
+    },
+    pendingPush:
+      bidSub && askSub
+        ? { isin: expectedIsin, direction, koBarrier, leverage, bidSub, askSub }
+        : null,
+  };
 }

@@ -168,4 +168,18 @@ export interface KoPosition {
   isin: string;
   buyDate: string;
   buyPrice: number;
+  size: number;
+}
+
+export interface PositionCertInfo {
+  isin: string;
+  issuer: IssuerId;
+  direction: Direction;
+  leverage: number;
+  koBarrier: number;
+  bid: number | null;
+  ask: number | null;
+  spreadPct: number | null;
+  asOf: string;
+  fetchedAt: number;
 }

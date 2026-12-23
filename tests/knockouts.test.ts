@@ -6,10 +6,13 @@ import {
   getBandTargetRanges,
   getSolvedBarrierTargetRanges,
   isKnockoutsFresh,
+  isPositionCertFresh,
   isSolvedKnockoutsFresh,
   parseGermanNumber,
+  parseHsbcSnapshotResponse,
   parseHsbcUidlResponse,
   parseSgSearchResponse,
+  parseUbsDetailResponse,
   parseUbsListResponse,
   parseVontobelSearchResponse,
   selectBestKnockouts,
@@ -19,6 +22,7 @@ import {
 import type {
   CachedKnockouts,
   CachedSolvedKnockouts,
+  PositionCertInfo,
   SolvedBarrier,
   VolatilityBand,
 } from '../src/types.ts';
@@ -442,4 +446,171 @@ test('getSolvedBarrierTargetRanges, selectBestKnockoutsForTargets, and isSolvedK
   assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-18', 'long:1m:5400'), false);
   assert.equal(isSolvedKnockoutsFresh(cached, '2026-12-19', 'long:1m:5500'), false);
   assert.equal(isSolvedKnockoutsFresh(null, '2026-12-18', 'long:1m:5500'), false);
+});
+
+test('parseHsbcSnapshotResponse extracts quoted and unquoted snapshot details and rejects mismatches', () => {
+  const html = `
+    <table>
+      <tr><td>Geldkurs*</td><td id="kursdaten20">2,82 EUR</td></tr>
+      <tr><td>Briefkurs*</td><td id="kursdaten21">2,84 EUR</td></tr>
+      <tr><td>Knock-out-Barriere</td><td id="stammdaten34">25.817,9044 Pkt.</td></tr>
+      <tr><td>Optionsscheintyp</td><td id="stammdaten35">Call</td></tr>
+      <tr><td>Hebel</td><td id="kennzahlen40">91,76</td></tr>
+    </table>
+  `;
+  const payload = { uidl: JSON.stringify({ meta: 'DE000HF35221', changes: [html] }) };
+
+  assert.deepEqual(parseHsbcSnapshotResponse(payload, 'DE000HF35221'), {
+    isin: 'DE000HF35221',
+    issuer: 'HSBC',
+    direction: 'long',
+    koBarrier: 25817.9044,
+    leverage: 91.76,
+    bid: 2.82,
+    ask: 2.84,
+  });
+
+  // Wrong ISIN must return null
+  assert.equal(parseHsbcSnapshotResponse(payload, 'DE000HF99999'), null);
+
+  // Off-hours missing bid/ask still returns barrier/leverage/direction with null quotes
+  const offHoursHtml = `
+    <table>
+      <tr><td>Geldkurs*</td><td>--</td></tr>
+      <tr><td>Briefkurs*</td><td>--</td></tr>
+      <tr><td>Stop-Loss-Barriere</td><td>26.500,00 Pkt.</td></tr>
+      <tr><td>Optionsscheintyp</td><td>Put</td></tr>
+      <tr><td>Hebel</td><td>14,25</td></tr>
+    </table>
+  `;
+  const offHoursPayload = {
+    uidl: JSON.stringify({ meta: 'DE000HF40NW3', changes: [offHoursHtml] }),
+  };
+  assert.deepEqual(parseHsbcSnapshotResponse(offHoursPayload, 'DE000HF40NW3'), {
+    isin: 'DE000HF40NW3',
+    issuer: 'HSBC',
+    direction: 'short',
+    koBarrier: 26500,
+    leverage: 14.25,
+    bid: null,
+    ask: null,
+  });
+});
+
+test('parseUbsDetailResponse handles OpenEndTurbo fallback, MiniFuture barrier, push quotes, and mismatches', () => {
+  const turboPayload = {
+    data: {
+      instrumentDataLeft: {
+        keyFacts: {
+          data: {
+            isin: { value: 'DE000UL87L87' },
+            type: { value: 'Open End Turbo Call' },
+            financingLevelRefCurAbsolute: { value: '7.660,2282&nbsp;Euro' },
+          },
+        },
+      },
+      instrumentDataRight: {
+        keyFigures: {
+          data: {
+            leverage: { value: '1,42' },
+          },
+        },
+      },
+      sellBuyBoxData: {
+        bid: {
+          value: {
+            value: '--',
+            pushMetaData: { subscribeString: 'sin:40066874|id_market:3231|EUR|bid|snapshot' },
+          },
+        },
+        ask: {
+          value: {
+            value: '--',
+            pushMetaData: { subscribeString: 'sin:40066874|id_market:3231|EUR|ask|snapshot' },
+          },
+        },
+      },
+    },
+  };
+
+  const turboParsed = parseUbsDetailResponse(turboPayload, 'DE000UL87L87');
+  assert.deepEqual(turboParsed.cert, {
+    isin: 'DE000UL87L87',
+    issuer: 'UBS',
+    direction: 'long',
+    koBarrier: 7660.2282,
+    leverage: 1.42,
+    bid: null,
+    ask: null,
+  });
+  assert.deepEqual(turboParsed.pendingPush, {
+    isin: 'DE000UL87L87',
+    direction: 'long',
+    koBarrier: 7660.2282,
+    leverage: 1.42,
+    bidSub: 'sin:40066874|id_market:3231|EUR|bid|snapshot',
+    askSub: 'sin:40066874|id_market:3231|EUR|ask|snapshot',
+  });
+
+  // MiniFuture prefers koLevelRefCurAbsolute over financingLevelRefCurAbsolute
+  const miniPayload = {
+    data: {
+      instrumentDataLeft: {
+        keyFacts: {
+          data: {
+            isin: { value: 'DE000UH817R9' },
+            type: { value: 'Mini Future Short' },
+            koLevelRefCurAbsolute: { value: '27.100,50&nbsp;Euro' },
+            financingLevelRefCurAbsolute: { value: '27.600,00&nbsp;Euro' },
+          },
+        },
+      },
+      instrumentDataRight: {
+        keyFigures: {
+          data: {
+            leverage: { value: '8,15' },
+          },
+        },
+      },
+      sellBuyBoxData: {
+        bid: { value: { value: '29,50' } },
+        ask: { value: { value: '29,55' } },
+      },
+    },
+  };
+  const miniParsed = parseUbsDetailResponse(miniPayload, 'DE000UH817R9');
+  assert.deepEqual(miniParsed.cert, {
+    isin: 'DE000UH817R9',
+    issuer: 'UBS',
+    direction: 'short',
+    koBarrier: 27100.5,
+    leverage: 8.15,
+    bid: 29.5,
+    ask: 29.55,
+  });
+  assert.equal(miniParsed.pendingPush, null);
+
+  // Mismatched ISIN returns null
+  assert.deepEqual(parseUbsDetailResponse(miniPayload, 'DE000UH99999'), {
+    cert: null,
+    pendingPush: null,
+  });
+});
+
+test('isPositionCertFresh checks matching EOD asOf date', () => {
+  const cached: PositionCertInfo = {
+    isin: 'DE000UL87L87',
+    issuer: 'UBS',
+    direction: 'long',
+    leverage: 1.42,
+    koBarrier: 7660.2282,
+    bid: null,
+    ask: null,
+    spreadPct: null,
+    asOf: '2026-12-22',
+    fetchedAt: 1_766_400_000_000,
+  };
+  assert.equal(isPositionCertFresh(null, '2026-12-22'), false);
+  assert.equal(isPositionCertFresh(cached, '2026-12-22'), true);
+  assert.equal(isPositionCertFresh(cached, '2026-12-23'), false);
 });
