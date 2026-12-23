@@ -65,6 +65,8 @@ function isValidCachedEod(data: unknown): data is CachedEod {
     (d.eodThrough !== '' && !ISO_DATE_RE.test(d.eodThrough)) ||
     typeof d.fetchedAt !== 'number' ||
     !Number.isFinite(d.fetchedAt) ||
+    (d.trailingNullDate !== undefined &&
+      (typeof d.trailingNullDate !== 'string' || !ISO_DATE_RE.test(d.trailingNullDate))) ||
     !Array.isArray(d.candles) ||
     d.candles.length === 0
   ) {

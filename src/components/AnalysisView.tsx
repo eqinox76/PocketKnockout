@@ -229,6 +229,7 @@ export function AnalysisView({
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeInfoKey, setActiveInfoKey] = useState<GateInfoKey | null>(null);
+  const [eodInfoOpen, setEodInfoOpen] = useState(false);
   const [copiedIsin, setCopiedIsin] = useState<string | null>(null);
   const [positions, setPositions] = useState<KoPosition[]>(() =>
     loadPositions(symbolDef.symbol),
@@ -807,6 +808,14 @@ export function AnalysisView({
       ? `${symbolDef.name} · EOD ${stats.asOf}`
       : symbolDef.name;
 
+  const eodNullInfo =
+    !isLoading &&
+    stats &&
+    cachedEod?.trailingNullDate &&
+    cachedEod.trailingNullDate > stats.asOf
+      ? cachedEod.trailingNullDate
+      : null;
+
   const activeTargetP =
     solverSettings.targetPMode !== 'auto'
       ? `${Math.round(solverSettings.targetPMode * 100)}%`
@@ -835,7 +844,20 @@ export function AnalysisView({
           </button>
           <div class="analysis-names">
             <span class="analysis-symbol">{symbolDef.symbol}</span>
-            <span class="analysis-name">{subtitle}</span>
+            <span class="analysis-name-row">
+              <span class="analysis-name">{subtitle}</span>
+              {eodNullInfo && (
+                <button
+                  type="button"
+                  class={`info-btn ${eodInfoOpen ? 'info-btn--active' : ''}`}
+                  aria-label="About missing EOD data"
+                  aria-expanded={eodInfoOpen}
+                  onClick={() => setEodInfoOpen((open) => !open)}
+                >
+                  i
+                </button>
+              )}
+            </span>
           </div>
         </div>
         <div class="analysis-quote num">
@@ -851,6 +873,13 @@ export function AnalysisView({
           )}
         </div>
       </header>
+
+      {eodInfoOpen && eodNullInfo && (
+        <div class="gate-info-box eod-info-banner" role="note">
+          <strong class="gate-info-title">Incomplete Yahoo data:</strong> Last load returned null
+          values for {eodNullInfo}. Showing the latest complete EOD bar instead.
+        </div>
+      )}
 
       <section class="analysis-chart-pane">
         {candles.length > 0 ? (

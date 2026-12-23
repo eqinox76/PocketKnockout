@@ -284,12 +284,24 @@ button {
   line-height: 1.15;
 }
 
+.analysis-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
 .analysis-name {
   font-size: 11px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.eod-info-banner {
+  margin: 6px 10px 0;
+  flex-shrink: 0;
 }
 
 .analysis-quote {

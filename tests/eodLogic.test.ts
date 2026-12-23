@@ -221,3 +221,60 @@ test('parseYahooChartResponse rejects error payloads and empty bar sets', () => 
     /No valid EOD candles/,
   );
 });
+
+test('parseYahooChartResponse records trailingNullDate only for trailing weekday null bars', () => {
+  const tsFri = Math.floor(Date.parse('2026-12-18T08:00:00Z') / 1000);
+  const tsSat = Math.floor(Date.parse('2026-12-19T08:00:00Z') / 1000);
+  const tsMon = Math.floor(Date.parse('2026-12-21T08:00:00Z') / 1000);
+  const tsTue = Math.floor(Date.parse('2026-12-22T08:00:00Z') / 1000);
+
+  const makePayload = (
+    timestamps: number[],
+    closes: Array<number | null>,
+  ) => ({
+    chart: {
+      error: null,
+      result: [
+        {
+          meta: { exchangeTimezoneName: 'Europe/Berlin' },
+          timestamp: timestamps,
+          indicators: {
+            quote: [
+              {
+                open: closes,
+                high: closes,
+                low: closes,
+                close: closes,
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+
+  // Trailing Tuesday null bar -> flagged
+  const weekdayNull = parseYahooChartResponse(
+    makePayload([tsMon, tsTue], [25787, null]),
+    'Europe/Berlin',
+    Date.parse('2026-12-23T05:00:00Z'),
+  );
+  assert.equal(weekdayNull.eodThrough, '2026-12-21');
+  assert.equal(weekdayNull.trailingNullDate, '2026-12-22');
+
+  // Trailing Saturday null bar -> ignored
+  const weekendNull = parseYahooChartResponse(
+    makePayload([tsFri, tsSat], [25500, null]),
+    'Europe/Berlin',
+    Date.parse('2026-12-20T12:00:00Z'),
+  );
+  assert.equal(weekendNull.trailingNullDate, undefined);
+
+  // Earlier null bar followed by valid later bar -> ignored
+  const historicalNull = parseYahooChartResponse(
+    makePayload([tsFri, tsMon, tsTue], [25500, null, 25950]),
+    'Europe/Berlin',
+    Date.parse('2026-12-23T05:00:00Z'),
+  );
+  assert.equal(historicalNull.trailingNullDate, undefined);
+});

@@ -150,26 +150,35 @@ export function parseYahooChartResponse(
   }
 
   const byDate = new Map<string, Candle>();
+  let latestNullDate = '';
 
   for (let i = 0; i < timestamps.length; i += 1) {
     const ts = timestamps[i];
+    if (typeof ts !== 'number' || !Number.isFinite(ts)) {
+      continue;
+    }
+
     const open = quote.open?.[i];
     const high = quote.high?.[i];
     const low = quote.low?.[i];
     const close = quote.close?.[i];
+    const date = new Date(ts * 1000);
 
     if (
-      typeof ts !== 'number' ||
-      !Number.isFinite(ts) ||
       !isPositiveFinite(open) ||
       !isPositiveFinite(high) ||
       !isPositiveFinite(low) ||
       !isPositiveFinite(close)
     ) {
+      const { year, month, day, weekday } = getDateParts(date, tz);
+      if (weekday !== 'Sat' && weekday !== 'Sun') {
+        const nullDate = `${year}-${month}-${day}`;
+        if (nullDate > latestNullDate) latestNullDate = nullDate;
+      }
       continue;
     }
 
-    const time = formatDateInTimeZone(new Date(ts * 1000), tz);
+    const time = formatDateInTimeZone(date, tz);
     byDate.set(time, {
       time,
       open,
@@ -203,9 +212,12 @@ export function parseYahooChartResponse(
       : ''
     : lastDate;
 
+  const trailingNullDate = latestNullDate > lastDate ? latestNullDate : undefined;
+
   return {
     candles,
     eodThrough,
     fetchedAt: nowMs,
+    ...(trailingNullDate ? { trailingNullDate } : {}),
   };
 }

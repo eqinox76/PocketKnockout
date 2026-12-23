@@ -51,6 +51,7 @@ export interface CachedEod {
   candles: Candle[];
   eodThrough: string;
   fetchedAt: number;
+  trailingNullDate?: string;
 }
 
 export type VolatilityWindowKey = '1y' | '1q' | '1m';
