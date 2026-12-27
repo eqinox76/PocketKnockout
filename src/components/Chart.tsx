@@ -38,6 +38,7 @@ import type {
   Direction,
   FanPoint,
   MarketSignalMarker,
+  PositionLimitTarget,
   SolvedBarrier,
 } from '../types';
 import {
@@ -50,6 +51,11 @@ import { FanPrimitive } from './FanPrimitive';
 export const BAND_COLORS: Record<BarrierHorizonKey, string> = {
   '1q': '#d29922',
   '1m': '#58a6ff',
+};
+
+export const LIMIT_COLORS: Record<PositionLimitTarget['key'], string> = {
+  mean: '#58a6ff',
+  trim: '#d29922',
 };
 
 const DIRECTION_COLORS: Record<Direction, string> = {
@@ -73,6 +79,11 @@ export interface SelectedPositionChart {
   financingRate: number;
   prob1mPct: number | null;
   prob1qPct: number | null;
+  limitTargets: readonly PositionLimitTarget[];
+}
+
+function formatLimitEur(value: number): string {
+  return `${value.toFixed(value < 0.1 ? 3 : 2)} €`;
 }
 
 interface ChartProps {
@@ -807,6 +818,22 @@ export function Chart({
               : 'KO',
         }),
       );
+      for (const target of selectedPosition.limitTargets) {
+        priceLinesRef.current.push(
+          series.createPriceLine({
+            price: target.underlyingPrice,
+            color: LIMIT_COLORS[target.key],
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            lineVisible: true,
+            axisLabelVisible: true,
+            title:
+              target.certPrice !== null
+                ? `${target.label} · ${formatLimitEur(target.certPrice)}`
+                : target.label,
+          }),
+        );
+      }
     } else if (showBarriers) {
       for (const item of solvedBarriers) {
         priceLinesRef.current.push(

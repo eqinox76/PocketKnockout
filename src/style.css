@@ -1096,3 +1096,72 @@ button {
   border-color: var(--short);
   color: var(--short);
 }
+
+.pos-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.pos-limit-row {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.pos-limit-row:active:not(:disabled) {
+  background: #1c222b;
+}
+
+.pos-limit-row:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.pos-limit-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pos-limit-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.pos-limit-sub {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pos-limit-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pos-limit-eur {
+  color: var(--text);
+  font-weight: 600;
+}

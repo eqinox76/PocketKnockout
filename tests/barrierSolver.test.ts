@@ -4,6 +4,7 @@ import {
   computeKnockoutProbability,
   computeMarketContext,
   computeMarketHistory,
+  computePositionLimitTargets,
   computeYangZhangVol,
   normalCdf,
   resolveEffectiveTargetP,
@@ -453,4 +454,138 @@ test('computeMarketHistory emits stretch bands and matches computeMarketContext 
   assert.ok(lastMarker);
   assert.equal(lastMarker.time, candles[candles.length - 1].time);
   assert.equal(lastMarker.direction, 'long');
+});
+
+test('computeMarketContext exposes ema20, stretchLow, and stretchHigh matching computeMarketHistory', () => {
+  const candles = makeRegimeCandles(280, 0, 0.006, 1.0);
+  const ctx = computeMarketContext(candles)!;
+  const history = computeMarketHistory(candles);
+  const lastBand = history.stretchBands[history.stretchBands.length - 1];
+
+  assert.ok(ctx.stretchLow < ctx.ema20 && ctx.ema20 < ctx.stretchHigh);
+  assert.ok(Math.abs(ctx.stretchLow - lastBand.low) < 1e-10);
+  assert.ok(Math.abs(ctx.stretchHigh - lastBand.high) < 1e-10);
+});
+
+test('computePositionLimitTargets computes Long and Short presets and handles edge cases', () => {
+  const ctx = { ema20: 100, stretchLow: 90, stretchHigh: 110 };
+
+  // Long with spot below ema20 (both targets ahead)
+  const longBelow = computePositionLimitTargets({
+    spot: 95,
+    ctx,
+    direction: 'long',
+    koBarrier: 75,
+    bid: 2.0, // effRatio = 2.0 / (95 - 75) = 0.1
+    buyPrice: 1.5,
+    size: 100,
+  });
+  assert.equal(longBelow.length, 2);
+  assert.equal(longBelow[0].key, 'mean');
+  assert.equal(longBelow[0].label, 'Mean');
+  assert.equal(longBelow[0].underlyingPrice, 100);
+  assert.ok(Math.abs(longBelow[0].underlyingPct - ((100 - 95) / 95) * 100) < 1e-12);
+  assert.ok(Math.abs(longBelow[0].certPrice! - 2.5) < 1e-12);
+  assert.ok(Math.abs(longBelow[0].pnlEur! - 100) < 1e-12);
+  assert.ok(Math.abs(longBelow[0].pnlPct! - ((2.5 - 1.5) / 1.5) * 100) < 1e-12);
+  assert.equal(longBelow[0].isAhead, true);
+
+  assert.equal(longBelow[1].key, 'trim');
+  assert.equal(longBelow[1].label, 'Trim');
+  assert.equal(longBelow[1].underlyingPrice, 110);
+  assert.ok(Math.abs(longBelow[1].underlyingPct - ((110 - 95) / 95) * 100) < 1e-12);
+  assert.ok(Math.abs(longBelow[1].certPrice! - 3.5) < 1e-12);
+  assert.ok(Math.abs(longBelow[1].pnlEur! - 200) < 1e-12);
+  assert.ok(Math.abs(longBelow[1].pnlPct! - ((3.5 - 1.5) / 1.5) * 100) < 1e-12);
+  assert.equal(longBelow[1].isAhead, true);
+
+  // Long with spot above ema20 (Mean is behind, Trim is ahead)
+  const longAbove = computePositionLimitTargets({
+    spot: 105,
+    ctx,
+    direction: 'long',
+    koBarrier: 85,
+    bid: 2.0, // effRatio = 0.1
+    buyPrice: 2.0,
+    size: 50,
+  });
+  assert.equal(longAbove[0].underlyingPrice, 100);
+  assert.ok(Math.abs(longAbove[0].underlyingPct - ((100 - 105) / 105) * 100) < 1e-12);
+  assert.ok(Math.abs(longAbove[0].certPrice! - 1.5) < 1e-12);
+  assert.ok(Math.abs(longAbove[0].pnlEur! - -25) < 1e-12);
+  assert.ok(Math.abs(longAbove[0].pnlPct! - -25) < 1e-12);
+  assert.equal(longAbove[0].isAhead, false);
+  assert.equal(longAbove[1].isAhead, true);
+
+  // Short position (Mean = ema20, Trim = stretchLow)
+  const shortTargets = computePositionLimitTargets({
+    spot: 105,
+    ctx,
+    direction: 'short',
+    koBarrier: 125,
+    bid: 4.0, // effRatio = 4.0 / (125 - 105) = 0.2
+    buyPrice: 3.0,
+    size: 20,
+  });
+  assert.equal(shortTargets.length, 2);
+  assert.equal(shortTargets[0].key, 'mean');
+  assert.equal(shortTargets[0].underlyingPrice, 100);
+  assert.ok(Math.abs(shortTargets[0].underlyingPct - ((100 - 105) / 105) * 100) < 1e-12);
+  assert.ok(Math.abs(shortTargets[0].certPrice! - 5.0) < 1e-12);
+  assert.ok(Math.abs(shortTargets[0].pnlEur! - 40) < 1e-12);
+  assert.ok(Math.abs(shortTargets[0].pnlPct! - ((5.0 - 3.0) / 3.0) * 100) < 1e-12);
+  assert.equal(shortTargets[0].isAhead, true);
+
+  assert.equal(shortTargets[1].key, 'trim');
+  assert.equal(shortTargets[1].underlyingPrice, 90);
+  assert.ok(Math.abs(shortTargets[1].underlyingPct - ((90 - 105) / 105) * 100) < 1e-12);
+  assert.ok(Math.abs(shortTargets[1].certPrice! - 7.0) < 1e-12);
+  assert.ok(Math.abs(shortTargets[1].pnlEur! - 80) < 1e-12);
+  assert.ok(Math.abs(shortTargets[1].pnlPct! - ((7.0 - 3.0) / 3.0) * 100) < 1e-12);
+  assert.equal(shortTargets[1].isAhead, true);
+
+  // Edge case: bid is null
+  const noBid = computePositionLimitTargets({
+    spot: 95,
+    ctx,
+    direction: 'long',
+    koBarrier: 75,
+    bid: null,
+    buyPrice: 1.5,
+    size: 10,
+  });
+  assert.equal(noBid.length, 2);
+  assert.equal(noBid[0].certPrice, null);
+  assert.equal(noBid[0].pnlEur, null);
+  assert.equal(noBid[0].pnlPct, null);
+  assert.equal(noBid[1].certPrice, null);
+
+  // Edge case: already knocked out (intrinsic0 <= 0)
+  const knockedOut = computePositionLimitTargets({
+    spot: 75,
+    ctx,
+    direction: 'long',
+    koBarrier: 75,
+    bid: 0.5,
+    buyPrice: 1.5,
+    size: 10,
+  });
+  assert.equal(knockedOut[0].certPrice, null);
+  assert.equal(knockedOut[0].pnlEur, null);
+  assert.equal(knockedOut[0].pnlPct, null);
+
+  // Edge case: target beyond KO barrier clamps certPrice to 0
+  const beyondKo = computePositionLimitTargets({
+    spot: 105,
+    ctx,
+    direction: 'long',
+    koBarrier: 102,
+    bid: 0.3, // effRatio = 0.3 / 3 = 0.1; Mean at 100 < 102 => intrinsicTarget = -2
+    buyPrice: 1.0,
+    size: 10,
+  });
+  assert.equal(beyondKo[0].certPrice, 0);
+  assert.equal(beyondKo[0].pnlEur, -10);
+  assert.equal(beyondKo[0].pnlPct, -100);
+  assert.ok(Math.abs(beyondKo[1].certPrice! - 0.8) < 1e-12);
 });

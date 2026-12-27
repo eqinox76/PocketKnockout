@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   computeKnockoutProbability,
   computeMarketContext,
+  computePositionLimitTargets,
   resolveEffectiveTargetP,
   solveDirectionBarriers,
 } from '../data/barrierSolver';
@@ -43,6 +44,7 @@ import type {
   KnockoutCert,
   KoPosition,
   PositionCertInfo,
+  PositionLimitTarget,
   SolvedBarrier,
   SolverSettings,
   StretchState,
@@ -50,7 +52,7 @@ import type {
   TargetPMode,
   VolState,
 } from '../types';
-import { BAND_COLORS, Chart, type SelectedPositionChart } from './Chart';
+import { BAND_COLORS, Chart, LIMIT_COLORS, type SelectedPositionChart } from './Chart';
 
 interface AnalysisViewProps {
   symbolDef: SymbolDef;
@@ -72,9 +74,12 @@ const FINANCING_OPTIONS: readonly { value: FinancingRatePreset; label: string }[
   { value: 0.07, label: '7%' },
 ];
 
+function formatEurNumber(value: number): string {
+  return value.toFixed(value < 0.1 ? 3 : 2);
+}
+
 function formatEurPrice(value: number): string {
-  const decimals = value < 0.1 ? 3 : 2;
-  return `${value.toFixed(decimals)} €`;
+  return `${formatEurNumber(value)} €`;
 }
 
 function formatSignedEur(value: number): string {
@@ -210,6 +215,7 @@ export function AnalysisView({
   const [activeInfoKey, setActiveInfoKey] = useState<GateInfoKey | null>(null);
   const [eodInfoOpen, setEodInfoOpen] = useState(false);
   const [copiedIsin, setCopiedIsin] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [positions, setPositions] = useState<KoPosition[]>(() =>
     loadPositions(symbolDef.symbol),
   );
@@ -462,6 +468,22 @@ export function AnalysisView({
     return { prob1mPct, prob1qPct };
   };
 
+  const computePosLimitTargets = (
+    pos: KoPosition,
+    cert: PositionCertInfo,
+  ): PositionLimitTarget[] => {
+    if (!stats || !marketCtx) return [];
+    return computePositionLimitTargets({
+      spot: stats.spot,
+      ctx: marketCtx,
+      direction: cert.direction,
+      koBarrier: cert.koBarrier,
+      bid: cert.bid,
+      buyPrice: pos.buyPrice,
+      size: pos.size,
+    });
+  };
+
   const selectedPositionChart = useMemo<SelectedPositionChart | null>(() => {
     if (!selectedPositionId) return null;
     const pos = positions.find((p) => p.id === selectedPositionId);
@@ -477,6 +499,7 @@ export function AnalysisView({
       financingRate: solverSettings.financingRate,
       prob1mPct,
       prob1qPct,
+      limitTargets: computePosLimitTargets(pos, cert),
     };
   }, [selectedPositionId, positions, posCerts, stats?.spot, marketCtx, solverSettings.financingRate]);
 
@@ -512,17 +535,33 @@ export function AnalysisView({
     });
   }
 
+  function showToast(message: string) {
+    setToastMessage(message);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      setCopiedIsin(null);
+      timerRef.current = null;
+    }, 1500);
+  }
+
   async function handleCopyIsin(isin: string) {
     try {
       await navigator.clipboard.writeText(isin);
       setCopiedIsin(isin);
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
-      timerRef.current = window.setTimeout(() => {
-        setCopiedIsin(null);
-        timerRef.current = null;
-      }, 1500);
+      showToast(`Copied ${isin}`);
+    } catch {
+      // Clipboard write unavailable or denied
+    }
+  }
+
+  async function handleCopyLimitPrice(certPrice: number) {
+    try {
+      await navigator.clipboard.writeText(formatEurNumber(certPrice));
+      setCopiedIsin(null);
+      showToast(`Copied ${formatEurPrice(certPrice)}`);
     } catch {
       // Clipboard write unavailable or denied
     }
@@ -1175,6 +1214,7 @@ export function AnalysisView({
                       : null;
                   const toggleSelect = () =>
                     setSelectedPositionId((prev) => (prev === pos.id ? null : pos.id));
+                  const limitTargets = isSelected ? computePosLimitTargets(pos, cert) : [];
 
                   return (
                     <div
@@ -1250,6 +1290,50 @@ export function AnalysisView({
                           <span>Cost {formatEurPrice(cost)}</span>
                         )}
                       </div>
+                      {limitTargets.length > 0 && (
+                        <div class="pos-limits">
+                          {limitTargets.map((t) => (
+                            <button
+                              key={t.key}
+                              type="button"
+                              class="pos-limit-row"
+                              disabled={t.certPrice === null}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (t.certPrice !== null) void handleCopyLimitPrice(t.certPrice);
+                              }}
+                            >
+                              <span class="pos-limit-left">
+                                <span
+                                  class="vol-dot"
+                                  style={{ backgroundColor: LIMIT_COLORS[t.key] }}
+                                />
+                                <span class="pos-limit-label">{t.label}</span>
+                                <span class="pos-limit-sub num">
+                                  {formatPrice(t.underlyingPrice, symbolDef.decimals)} (
+                                  {formatSignedPct(t.underlyingPct, 1)})
+                                </span>
+                              </span>
+                              <span class="pos-limit-right num">
+                                {t.certPrice !== null ? (
+                                  <>
+                                    <span class="pos-limit-eur">
+                                      {formatEurPrice(t.certPrice)}
+                                    </span>
+                                    {t.pnlPct !== null && (
+                                      <span class={t.pnlPct >= 0 ? 'pct-long' : 'pct-short'}>
+                                        {formatSignedPct(t.pnlPct, 1)}
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span class="ko-distance">—</span>
+                                )}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -1258,9 +1342,9 @@ export function AnalysisView({
           </div>
         </div>
 
-        {copiedIsin && (
+        {toastMessage && (
           <div class="copy-toast num" role="status" aria-live="polite">
-            Copied {copiedIsin}
+            {toastMessage}
           </div>
         )}
       </section>

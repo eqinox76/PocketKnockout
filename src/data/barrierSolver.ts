@@ -6,6 +6,7 @@ import type {
   MarketContext,
   MarketHistory,
   MarketSignalMarker,
+  PositionLimitTarget,
   SolvedBarrier,
   StretchBandPoint,
   StretchState,
@@ -404,6 +405,9 @@ export function computeMarketContext(candles: readonly Candle[]): MarketContext 
   const dailyVol63 = yzVol1q / sqrtYear;
   const z20 = Math.log(spot / ema20) / (dailyVol21 * EMA_SHORT_NOISE_SCALE);
   const z50 = Math.log(spot / ema50) / (dailyVol63 * EMA_LONG_NOISE_SCALE);
+  const stretchHalfWidth = STRETCH_Z_THRESHOLD * dailyVol21 * EMA_SHORT_NOISE_SCALE;
+  const stretchLow = ema20 * Math.exp(-stretchHalfWidth);
+  const stretchHigh = ema20 * Math.exp(stretchHalfWidth);
 
   const stretchState: StretchState =
     z20 <= -STRETCH_Z_THRESHOLD ? 'low' : z20 >= STRETCH_Z_THRESHOLD ? 'high' : 'mid';
@@ -442,6 +446,9 @@ export function computeMarketContext(candles: readonly Candle[]): MarketContext 
     gapShare,
     z20,
     z50,
+    ema20,
+    stretchLow,
+    stretchHigh,
     dd63Pct,
     stretchState,
     sma200,
@@ -658,4 +665,66 @@ export function solveDirectionBarriers(
       terminalBarrier,
     };
   });
+}
+
+export interface PositionLimitTargetsParams {
+  spot: number;
+  ctx: Pick<MarketContext, 'ema20' | 'stretchLow' | 'stretchHigh'>;
+  direction: Direction;
+  koBarrier: number;
+  bid: number | null;
+  buyPrice: number;
+  size: number;
+}
+
+export function computePositionLimitTargets(
+  params: PositionLimitTargetsParams,
+): PositionLimitTarget[] {
+  const { spot, ctx, direction, koBarrier, bid, buyPrice, size } = params;
+  if (!isPositiveFinite(spot)) return [];
+
+  const intrinsic0 = direction === 'long' ? spot - koBarrier : koBarrier - spot;
+  const effRatio =
+    bid !== null && isPositiveFinite(bid) && isPositiveFinite(intrinsic0)
+      ? bid / intrinsic0
+      : null;
+
+  const presets = [
+    { key: 'mean' as const, label: 'Mean' as const, underlyingPrice: ctx.ema20 },
+    {
+      key: 'trim' as const,
+      label: 'Trim' as const,
+      underlyingPrice: direction === 'long' ? ctx.stretchHigh : ctx.stretchLow,
+    },
+  ];
+
+  const targets: PositionLimitTarget[] = [];
+  for (const { key, label, underlyingPrice } of presets) {
+    if (!isPositiveFinite(underlyingPrice)) continue;
+
+    const underlyingPct = ((underlyingPrice - spot) / spot) * 100;
+    const isAhead = direction === 'long' ? underlyingPrice > spot : underlyingPrice < spot;
+
+    if (effRatio !== null) {
+      const intrinsicTarget =
+        direction === 'long' ? underlyingPrice - koBarrier : koBarrier - underlyingPrice;
+      const certPrice = Math.max(0, effRatio * intrinsicTarget);
+      const pnlEur = (certPrice - buyPrice) * size;
+      const pnlPct = isPositiveFinite(buyPrice) ? ((certPrice - buyPrice) / buyPrice) * 100 : null;
+      targets.push({ key, label, underlyingPrice, underlyingPct, certPrice, pnlEur, pnlPct, isAhead });
+    } else {
+      targets.push({
+        key,
+        label,
+        underlyingPrice,
+        underlyingPct,
+        certPrice: null,
+        pnlEur: null,
+        pnlPct: null,
+        isAhead,
+      });
+    }
+  }
+
+  return targets;
 }

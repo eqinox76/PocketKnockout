@@ -87,6 +87,9 @@ export interface MarketContext {
   gapShare: number;
   z20: number;
   z50: number;
+  ema20: number;
+  stretchLow: number;
+  stretchHigh: number;
   dd63Pct: number;
   stretchState: StretchState;
   sma200: number | null;
@@ -160,4 +163,17 @@ export interface PositionCertInfo {
   spreadPct: number | null;
   asOf: string;
   fetchedAt: number;
+}
+
+export type PositionLimitPresetKey = 'mean' | 'trim';
+
+export interface PositionLimitTarget {
+  key: PositionLimitPresetKey;
+  label: 'Mean' | 'Trim';
+  underlyingPrice: number;
+  underlyingPct: number;
+  certPrice: number | null;
+  pnlEur: number | null;
+  pnlPct: number | null;
+  isAhead: boolean;
 }
