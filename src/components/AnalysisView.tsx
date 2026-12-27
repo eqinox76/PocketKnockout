@@ -206,6 +206,7 @@ export function AnalysisView({
     loadSolverSettings(),
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [showBarriers, setShowBarriers] = useState(false);
   const [activeInfoKey, setActiveInfoKey] = useState<GateInfoKey | null>(null);
   const [eodInfoOpen, setEodInfoOpen] = useState(false);
   const [copiedIsin, setCopiedIsin] = useState<string | null>(null);
@@ -791,10 +792,11 @@ export function AnalysisView({
               candles={candles}
               fanPoints={fan?.points ?? []}
               solvedBarriers={solvedBarriers}
+              showBarriers={showBarriers}
               selectedPosition={selectedPositionChart}
             />
             <div class="chart-status">
-              {selectedPositionChart && (
+              {selectedPositionChart ? (
                 <button
                   type="button"
                   class={`chart-badge chart-overlay-btn num ${
@@ -812,6 +814,18 @@ export function AnalysisView({
                     : ' · KO'}{' '}
                   · ×
                 </button>
+              ) : (
+                solvedBarriers.length > 0 && (
+                  <button
+                    type="button"
+                    class={`chart-badge chart-overlay-btn ${showBarriers ? 'chart-badge--active' : ''}`}
+                    aria-pressed={showBarriers}
+                    aria-label={showBarriers ? 'Hide KO barrier lines' : 'Show KO barrier lines'}
+                    onClick={() => setShowBarriers((v) => !v)}
+                  >
+                    1M/1Q
+                  </button>
+                )
               )}
               {isLoading ? (
                 <span class="chart-badge">Updating…</span>

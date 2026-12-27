@@ -81,6 +81,7 @@ interface ChartProps {
   candles: readonly Candle[];
   fanPoints: readonly FanPoint[];
   solvedBarriers: readonly SolvedBarrier[];
+  showBarriers: boolean;
   selectedPosition: SelectedPositionChart | null;
 }
 
@@ -102,6 +103,7 @@ function buildBarrierSpecs(
 
 function buildActiveBarrierSpecs(
   barriers: readonly SolvedBarrier[],
+  showBarriers: boolean,
   selectedPosition: SelectedPositionChart | null,
   asOf: string,
   dailyFanPoints: readonly FanPoint[],
@@ -128,6 +130,7 @@ function buildActiveBarrierSpecs(
       },
     ];
   }
+  if (!showBarriers) return [];
   return buildBarrierSpecs(barriers, asOf, dailyFanPoints, activeFanPoints);
 }
 
@@ -183,6 +186,7 @@ export function Chart({
   candles,
   fanPoints,
   solvedBarriers,
+  showBarriers,
   selectedPosition,
 }: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -211,6 +215,7 @@ export function Chart({
   const dailyTimelineRef = useRef<readonly string[]>([]);
   const weeklyTimelineRef = useRef<readonly string[]>([]);
   const solvedBarriersRef = useRef<readonly SolvedBarrier[]>(solvedBarriers);
+  const showBarriersRef = useRef<boolean>(showBarriers);
   const selectedPositionRef = useRef<SelectedPositionChart | null>(selectedPosition);
   const asOfRef = useRef<string>('');
   const resolutionRef = useRef<CandleResolution>('1d');
@@ -395,6 +400,7 @@ export function Chart({
         barrierPrimitive.setBarriers(
           buildActiveBarrierSpecs(
             solvedBarriersRef.current,
+            showBarriersRef.current,
             selectedPositionRef.current,
             asOfRef.current,
             dailyFanRef.current,
@@ -668,6 +674,7 @@ export function Chart({
         barrierPrimitive.setBarriers(
           buildActiveBarrierSpecs(
             solvedBarriersRef.current,
+            showBarriersRef.current,
             selectedPositionRef.current,
             asOf,
             fanPoints,
@@ -707,6 +714,7 @@ export function Chart({
     barrierPrimitive.setBarriers(
       buildActiveBarrierSpecs(
         solvedBarriersRef.current,
+        showBarriersRef.current,
         selectedPositionRef.current,
         asOf,
         fanPoints,
@@ -735,6 +743,7 @@ export function Chart({
 
   useEffect(() => {
     solvedBarriersRef.current = solvedBarriers;
+    showBarriersRef.current = showBarriers;
     selectedPositionRef.current = selectedPosition;
 
     const series = seriesRef.current;
@@ -771,6 +780,7 @@ export function Chart({
     barrierPrimitive.setBarriers(
       buildActiveBarrierSpecs(
         solvedBarriers,
+        showBarriers,
         selectedPosition,
         asOf,
         fanPoints,
@@ -797,7 +807,7 @@ export function Chart({
               : 'KO',
         }),
       );
-    } else {
+    } else if (showBarriers) {
       for (const item of solvedBarriers) {
         priceLinesRef.current.push(
           series.createPriceLine({
@@ -821,6 +831,7 @@ export function Chart({
     symbol,
     decimals,
     solvedBarriers,
+    showBarriers,
     selectedPosition,
     asOf,
     fanPoints,

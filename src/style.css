@@ -380,6 +380,12 @@ button {
   color: var(--short);
 }
 
+.chart-badge--active {
+  color: var(--text);
+  border-color: #388bfd;
+  background: rgba(56, 139, 253, 0.24);
+}
+
 .chart-empty {
   width: 100%;
   height: 100%;
