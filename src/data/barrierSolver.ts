@@ -11,7 +11,7 @@ import type {
   StretchBandPoint,
   StretchState,
   TargetPMode,
-  TrailingStopProb,
+  TrailingStopMultiple,
   TrailingStopTarget,
   VolState,
 } from '../types';
@@ -731,12 +731,52 @@ export function computePositionLimitTargets(
   return targets;
 }
 
-export const TRAILING_STOP_HORIZON_DAYS = 5;
-export const TRAILING_STOP_PROBS: readonly TrailingStopProb[] = [0.05, 0.1, 0.25];
+export const ATR_PERIOD = 14;
+export const TRAILING_STOP_MULTIPLES: readonly TrailingStopMultiple[] = [1, 1.5];
+
+/**
+ * Wilder-smoothed Average True Range over ATR_PERIOD (14) daily OHLC bars.
+ */
+export function computeAtr14(candles: readonly Candle[]): number | null {
+  const valid: Candle[] = [];
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    if (isPositiveFinite(c.high) && isPositiveFinite(c.low) && isPositiveFinite(c.close)) {
+      valid.push(c);
+    }
+  }
+  if (valid.length < ATR_PERIOD + 1) return null;
+
+  let trSum = 0;
+  for (let i = 1; i <= ATR_PERIOD; i += 1) {
+    const prev = valid[i - 1];
+    const curr = valid[i];
+    trSum += Math.max(
+      curr.high - curr.low,
+      Math.abs(curr.high - prev.close),
+      Math.abs(curr.low - prev.close),
+    );
+  }
+  let atr = trSum / ATR_PERIOD;
+
+  for (let i = ATR_PERIOD + 1; i < valid.length; i += 1) {
+    const prev = valid[i - 1];
+    const curr = valid[i];
+    const tr = Math.max(
+      curr.high - curr.low,
+      Math.abs(curr.high - prev.close),
+      Math.abs(curr.low - prev.close),
+    );
+    atr = (atr * (ATR_PERIOD - 1) + tr) / ATR_PERIOD;
+  }
+
+  return isPositiveFinite(atr) ? atr : null;
+}
 
 export interface TrailingStopTargetsParams {
+  candles: readonly Candle[];
+  buyDate: string;
   spot: number;
-  ctx: Pick<MarketContext, 'yzVol5d' | 'yzVol1m'>;
   direction: Direction;
   koBarrier: number;
   bid: number | null;
@@ -747,11 +787,25 @@ export interface TrailingStopTargetsParams {
 export function computeTrailingStopTargets(
   params: TrailingStopTargetsParams,
 ): TrailingStopTarget[] {
-  const { spot, ctx, direction, koBarrier, bid, buyPrice, size } = params;
+  const { candles, buyDate, spot, direction, koBarrier, bid, buyPrice, size } = params;
   if (!isPositiveFinite(spot)) return [];
 
-  const sigma = Math.max(ctx.yzVol5d, ctx.yzVol1m);
-  if (!isPositiveFinite(sigma)) return [];
+  const atr = computeAtr14(candles);
+  if (atr === null) return [];
+
+  let anchor = direction === 'long' ? -Infinity : Infinity;
+  let matched = false;
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    if (c.time < buyDate || !isPositiveFinite(c.high) || !isPositiveFinite(c.low)) continue;
+    matched = true;
+    if (direction === 'long') {
+      if (c.high > anchor) anchor = c.high;
+    } else if (c.low < anchor) {
+      anchor = c.low;
+    }
+  }
+  if (!matched) anchor = spot;
 
   const intrinsic0 = direction === 'long' ? spot - koBarrier : koBarrier - spot;
   const effRatio =
@@ -760,21 +814,15 @@ export function computeTrailingStopTargets(
       : null;
 
   const targets: TrailingStopTarget[] = [];
-  for (const prob of TRAILING_STOP_PROBS) {
-    const underlyingPrice = solveKnockoutBarrier({
-      spot,
-      direction,
-      sigma,
-      horizonDays: TRAILING_STOP_HORIZON_DAYS,
-      targetP: prob,
-      financingRate: 0,
-    });
+  for (const multiple of TRAILING_STOP_MULTIPLES) {
+    const underlyingPrice =
+      direction === 'long' ? anchor - multiple * atr : anchor + multiple * atr;
     if (!isPositiveFinite(underlyingPrice)) continue;
 
     const underlyingPct = ((underlyingPrice - spot) / spot) * 100;
     const beyondKo =
       direction === 'long' ? underlyingPrice <= koBarrier : underlyingPrice >= koBarrier;
-    const label = `SL ${Math.round(prob * 100)}%` as TrailingStopTarget['label'];
+    const label = (multiple === 1 ? '1× ATR' : '1.5× ATR') as TrailingStopTarget['label'];
 
     if (!beyondKo && effRatio !== null) {
       const intrinsicTarget =
@@ -782,10 +830,19 @@ export function computeTrailingStopTargets(
       const certPrice = Math.max(0, effRatio * intrinsicTarget);
       const pnlEur = (certPrice - buyPrice) * size;
       const pnlPct = isPositiveFinite(buyPrice) ? ((certPrice - buyPrice) / buyPrice) * 100 : null;
-      targets.push({ prob, label, underlyingPrice, underlyingPct, certPrice, pnlEur, pnlPct, beyondKo });
+      targets.push({
+        multiple,
+        label,
+        underlyingPrice,
+        underlyingPct,
+        certPrice,
+        pnlEur,
+        pnlPct,
+        beyondKo,
+      });
     } else {
       targets.push({
-        prob,
+        multiple,
         label,
         underlyingPrice,
         underlyingPct,

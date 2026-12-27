@@ -40,7 +40,7 @@ import type {
   MarketSignalMarker,
   PositionLimitTarget,
   SolvedBarrier,
-  TrailingStopProb,
+  TrailingStopMultiple,
   TrailingStopTarget,
 } from '../types';
 import {
@@ -60,10 +60,9 @@ export const LIMIT_COLORS: Record<PositionLimitTarget['key'], string> = {
   trim: '#d29922',
 };
 
-export const TRAILING_STOP_COLORS: Record<TrailingStopProb, string> = {
-  0.05: 'rgba(163, 113, 247, 0.55)',
-  0.1: 'rgba(163, 113, 247, 0.78)',
-  0.25: '#a371f7',
+export const TRAILING_STOP_COLORS: Record<TrailingStopMultiple, string> = {
+  1: '#a371f7',
+  1.5: 'rgba(163, 113, 247, 0.65)',
 };
 
 const DIRECTION_COLORS: Record<Direction, string> = {
@@ -848,7 +847,7 @@ export function Chart({
         priceLinesRef.current.push(
           series.createPriceLine({
             price: stop.underlyingPrice,
-            color: TRAILING_STOP_COLORS[stop.prob],
+            color: TRAILING_STOP_COLORS[stop.multiple],
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             lineVisible: true,

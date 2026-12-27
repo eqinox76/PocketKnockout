@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  computeAtr14,
   computeKnockoutProbability,
   computeMarketContext,
   computeMarketHistory,
@@ -12,7 +13,6 @@ import {
   solveDirectionBarriers,
   solveKnockoutBarrier,
   TRADING_DAYS_PER_YEAR,
-  TRAILING_STOP_HORIZON_DAYS,
 } from '../src/data/barrierSolver.ts';
 import type { Candle } from '../src/types.ts';
 
@@ -592,89 +592,124 @@ test('computePositionLimitTargets computes Long and Short presets and handles ed
   assert.ok(Math.abs(beyondKo[1].certPrice! - 0.8) < 1e-12);
 });
 
-test('computeTrailingStopTargets computes 5d Long/Short stops and handles edge cases', () => {
-  const spot = 100;
-  // yzVol5d > yzVol1m ensures Math.max(yzVol5d, yzVol1m) picks yzVol5d
-  const ctx = { yzVol5d: 0.3, yzVol1m: 0.2 };
-  const sigma = Math.max(ctx.yzVol5d, ctx.yzVol1m);
+test('computeAtr14 computes exact Wilder smoothing including gaps and requires 15 valid bars', () => {
+  const shortCandles: Candle[] = Array.from({ length: 14 }, (_, i) => ({
+    time: makeDate(i),
+    open: 100,
+    high: 102,
+    low: 98,
+    close: 100,
+  }));
+  assert.equal(computeAtr14(shortCandles), null);
 
-  // Long position with KO well below stops, locking in profit above buyPrice
+  // 16 bars: bar 0 close=100; bars 1..14 have H=102, L=98, C=100 (TR=4 each => seed ATR=4);
+  // bar 15 gaps up to O=108, H=110, L=106, C=109 => TR = max(4, |110-100|, |106-100|) = 10;
+  // Wilder ATR = (4 * 13 + 10) / 14 = 62 / 14.
+  const candles: Candle[] = [
+    { time: makeDate(0), open: 100, high: 101, low: 99, close: 100 },
+    ...Array.from({ length: 14 }, (_, i) => ({
+      time: makeDate(i + 1),
+      open: 100,
+      high: 102,
+      low: 98,
+      close: 100,
+    })),
+    { time: makeDate(15), open: 108, high: 110, low: 106, close: 109 },
+  ];
+  const atr = computeAtr14(candles);
+  assert.ok(atr !== null && Math.abs(atr - 62 / 14) < 1e-12);
+});
+
+test('computeTrailingStopTargets computes 1x/1.5x Chandelier ATR stops and handles edge cases', () => {
+  // 16 bars: seed TR=4 for bars 1..14; bar 10 has a pre-buy extreme H=120 / L=80;
+  // wait — keep bars 0..14 identical (H=102, L=98, C=100) so ATR seed is exact=4,
+  // and put pre-buy spike at bar 0 (which is ignored by TR=prevClose only via close=100, and ignored by anchor since buyDate is bar 15!).
+  const candles: Candle[] = [
+    { time: makeDate(0), open: 100, high: 130, low: 70, close: 100 },
+    ...Array.from({ length: 14 }, (_, i) => ({
+      time: makeDate(i + 1),
+      open: 100,
+      high: 102,
+      low: 98,
+      close: 100,
+    })),
+    // buyDate = bar 15: H=110, L=94, C=100 => TR=16 => ATR = (4*13 + 16) / 14 = 68/14
+    { time: makeDate(15), open: 100, high: 110, low: 94, close: 100 },
+    // bar 16: H=106, L=96, C=102 => TR=10 => ATR = ((68/14)*13 + 10) / 14
+    { time: makeDate(16), open: 100, high: 106, low: 96, close: 102 },
+  ];
+  const atr = ((68 / 14) * 13 + 10) / 14;
+  const buyDate = makeDate(15);
+
+  // Long: anchors to H=110 (ignores bar 0 H=130)
   const longStops = computeTrailingStopTargets({
-    spot,
-    ctx,
+    candles,
+    buyDate,
+    spot: 102,
     direction: 'long',
-    koBarrier: 70,
-    bid: 3.0, // effRatio = 3.0 / (100 - 70) = 0.1
-    buyPrice: 1.5,
-    size: 100,
-  });
-  assert.equal(longStops.length, 3);
-  assert.deepEqual(
-    longStops.map((s) => s.label),
-    ['SL 5%', 'SL 10%', 'SL 25%'],
-  );
-  assert.ok(
-    longStops[0].underlyingPrice < longStops[1].underlyingPrice &&
-      longStops[1].underlyingPrice < longStops[2].underlyingPrice &&
-      longStops[2].underlyingPrice < spot,
-  );
-  for (const s of longStops) {
-    assert.equal(s.beyondKo, false);
-    const roundTrip = computeKnockoutProbability({
-      spot,
-      barrier: s.underlyingPrice,
-      direction: 'long',
-      sigma,
-      horizonDays: TRAILING_STOP_HORIZON_DAYS,
-      financingRate: 0,
-    });
-    assert.ok(Math.abs(roundTrip - s.prob) < 1e-3);
-    const expectedCert = 0.1 * (s.underlyingPrice - 70);
-    assert.ok(Math.abs(s.certPrice! - expectedCert) < 1e-12);
-    assert.ok(Math.abs(s.pnlEur! - (expectedCert - 1.5) * 100) < 1e-10);
-    assert.ok(Math.abs(s.pnlPct! - ((expectedCert - 1.5) / 1.5) * 100) < 1e-10);
-    assert.ok(s.pnlEur! > 0);
-  }
-
-  // Short position: spot < SL 25% < SL 10% < SL 5%
-  const shortStops = computeTrailingStopTargets({
-    spot,
-    ctx: { yzVol5d: 0.15, yzVol1m: 0.25 },
-    direction: 'short',
-    koBarrier: 130,
-    bid: 6.0, // effRatio = 6.0 / (130 - 100) = 0.2
-    buyPrice: 4.0,
+    koBarrier: 72,
+    bid: 3.0, // effRatio = 3.0 / (102 - 72) = 0.1
+    buyPrice: 2.0,
     size: 50,
   });
-  assert.equal(shortStops.length, 3);
-  assert.ok(
-    spot < shortStops[2].underlyingPrice &&
-      shortStops[2].underlyingPrice < shortStops[1].underlyingPrice &&
-      shortStops[1].underlyingPrice < shortStops[0].underlyingPrice,
+  assert.equal(longStops.length, 2);
+  assert.deepEqual(
+    longStops.map((s) => s.label),
+    ['1× ATR', '1.5× ATR'],
   );
-  for (const s of shortStops) {
-    assert.equal(s.beyondKo, false);
-    const roundTrip = computeKnockoutProbability({
-      spot,
-      barrier: s.underlyingPrice,
-      direction: 'short',
-      sigma: 0.25,
-      horizonDays: TRAILING_STOP_HORIZON_DAYS,
-      financingRate: 0,
-    });
-    assert.ok(Math.abs(roundTrip - s.prob) < 1e-3);
-    const expectedCert = 0.2 * (130 - s.underlyingPrice);
+  assert.ok(Math.abs(longStops[0].underlyingPrice - (110 - atr)) < 1e-12);
+  assert.ok(Math.abs(longStops[1].underlyingPrice - (110 - 1.5 * atr)) < 1e-12);
+  assert.equal(longStops[0].beyondKo, false);
+  assert.equal(longStops[1].beyondKo, false);
+  for (const s of longStops) {
+    const expectedCert = 0.1 * (s.underlyingPrice - 72);
     assert.ok(Math.abs(s.certPrice! - expectedCert) < 1e-12);
-    assert.ok(Math.abs(s.pnlEur! - (expectedCert - 4.0) * 50) < 1e-10);
-    assert.ok(Math.abs(s.pnlPct! - ((expectedCert - 4.0) / 4.0) * 100) < 1e-10);
+    assert.ok(Math.abs(s.pnlEur! - (expectedCert - 2.0) * 50) < 1e-10);
+    assert.ok(Math.abs(s.pnlPct! - ((expectedCert - 2.0) / 2.0) * 100) < 1e-10);
   }
 
-  // Edge case: stop beyond KO barrier sets beyondKo: true and nulls cert/PnL fields
-  const tightKo = computeTrailingStopTargets({
-    spot,
-    ctx,
+  // Short: anchors to L=94 (ignores bar 0 L=70)
+  const shortStops = computeTrailingStopTargets({
+    candles,
+    buyDate,
+    spot: 102,
+    direction: 'short',
+    koBarrier: 132,
+    bid: 6.0, // effRatio = 6.0 / (132 - 102) = 0.2
+    buyPrice: 5.0,
+    size: 20,
+  });
+  assert.equal(shortStops.length, 2);
+  assert.ok(Math.abs(shortStops[0].underlyingPrice - (94 + atr)) < 1e-12);
+  assert.ok(Math.abs(shortStops[1].underlyingPrice - (94 + 1.5 * atr)) < 1e-12);
+  for (const s of shortStops) {
+    const expectedCert = 0.2 * (132 - s.underlyingPrice);
+    assert.ok(Math.abs(s.certPrice! - expectedCert) < 1e-12);
+    assert.ok(Math.abs(s.pnlEur! - (expectedCert - 5.0) * 20) < 1e-10);
+    assert.ok(Math.abs(s.pnlPct! - ((expectedCert - 5.0) / 5.0) * 100) < 1e-10);
+  }
+
+  // Edge case: buyDate after latest candle falls back to spot
+  const futureBuy = computeTrailingStopTargets({
+    candles,
+    buyDate: makeDate(99),
+    spot: 102,
     direction: 'long',
-    koBarrier: 95,
+    koBarrier: 72,
+    bid: 3.0,
+    buyPrice: 2.0,
+    size: 10,
+  });
+  assert.ok(Math.abs(futureBuy[0].underlyingPrice - (102 - atr)) < 1e-12);
+  assert.ok(Math.abs(futureBuy[1].underlyingPrice - (102 - 1.5 * atr)) < 1e-12);
+
+  // Edge case: stop beyond KO barrier sets beyondKo: true and nulls cert/PnL (110 - atr ~104.78 <= 105)
+  const tightKo = computeTrailingStopTargets({
+    candles,
+    buyDate,
+    spot: 106,
+    direction: 'long',
+    koBarrier: 105,
     bid: 0.5,
     buyPrice: 0.5,
     size: 10,
@@ -686,12 +721,13 @@ test('computeTrailingStopTargets computes 5d Long/Short stops and handles edge c
 
   // Edge case: bid is null
   const noBid = computeTrailingStopTargets({
-    spot,
-    ctx,
+    candles,
+    buyDate,
+    spot: 102,
     direction: 'long',
-    koBarrier: 70,
+    koBarrier: 72,
     bid: null,
-    buyPrice: 1.5,
+    buyPrice: 2.0,
     size: 10,
   });
   assert.equal(noBid[0].beyondKo, false);
@@ -699,15 +735,16 @@ test('computeTrailingStopTargets computes 5d Long/Short stops and handles edge c
   assert.equal(noBid[0].pnlEur, null);
   assert.equal(noBid[0].pnlPct, null);
 
-  // Edge case: zero vol returns []
+  // Edge case: insufficient candles (< 15) returns []
   assert.deepEqual(
     computeTrailingStopTargets({
-      spot,
-      ctx: { yzVol5d: 0, yzVol1m: 0 },
+      candles: candles.slice(0, 14),
+      buyDate,
+      spot: 102,
       direction: 'long',
-      koBarrier: 70,
+      koBarrier: 72,
       bid: 3.0,
-      buyPrice: 1.5,
+      buyPrice: 2.0,
       size: 10,
     }),
     [],

@@ -496,10 +496,11 @@ export function AnalysisView({
     pos: KoPosition,
     cert: PositionCertInfo,
   ): TrailingStopTarget[] => {
-    if (!stats || !marketCtx) return [];
+    if (!stats || candles.length === 0) return [];
     return computeTrailingStopTargets({
+      candles,
+      buyDate: pos.buyDate,
       spot: stats.spot,
-      ctx: marketCtx,
       direction: cert.direction,
       koBarrier: cert.koBarrier,
       bid: cert.bid,
@@ -526,7 +527,15 @@ export function AnalysisView({
       limitTargets: computePosLimitTargets(pos, cert),
       trailingStops: computePosTrailingStops(pos, cert),
     };
-  }, [selectedPositionId, positions, posCerts, stats?.spot, marketCtx, solverSettings.financingRate]);
+  }, [
+    selectedPositionId,
+    positions,
+    posCerts,
+    candles,
+    stats?.spot,
+    marketCtx,
+    solverSettings.financingRate,
+  ]);
 
   const certsBySlot = useMemo(() => {
     const map = new Map<string, KnockoutCert>();
@@ -1360,7 +1369,7 @@ export function AnalysisView({
                           ))}
                           {trailingStops.length > 0 && (
                             <>
-                              <div class="pos-limits-heading">5D TRAILING STOP</div>
+                              <div class="pos-limits-heading">ATR TRAILING STOP</div>
                               {trailingStops.map((s) => (
                                 <button
                                   key={s.label}
@@ -1377,7 +1386,7 @@ export function AnalysisView({
                                   <span class="pos-limit-left">
                                     <span
                                       class="vol-dot"
-                                      style={{ backgroundColor: TRAILING_STOP_COLORS[s.prob] }}
+                                      style={{ backgroundColor: TRAILING_STOP_COLORS[s.multiple] }}
                                     />
                                     <span class="pos-limit-label">{s.label}</span>
                                     <span class="pos-limit-sub num">

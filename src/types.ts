@@ -178,11 +178,11 @@ export interface PositionLimitTarget {
   isAhead: boolean;
 }
 
-export type TrailingStopProb = 0.05 | 0.1 | 0.25;
+export type TrailingStopMultiple = 1 | 1.5;
 
 export interface TrailingStopTarget {
-  prob: TrailingStopProb;
-  label: 'SL 5%' | 'SL 10%' | 'SL 25%';
+  multiple: TrailingStopMultiple;
+  label: '1× ATR' | '1.5× ATR';
   underlyingPrice: number;
   underlyingPct: number;
   certPrice: number | null;
