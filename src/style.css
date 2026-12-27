@@ -1165,3 +1165,12 @@ button {
   color: var(--text);
   font-weight: 600;
 }
+
+.pos-limits-heading {
+  margin-top: 2px;
+  padding: 0 2px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}

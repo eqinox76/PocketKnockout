@@ -5,12 +5,14 @@ import {
   computeMarketContext,
   computeMarketHistory,
   computePositionLimitTargets,
+  computeTrailingStopTargets,
   computeYangZhangVol,
   normalCdf,
   resolveEffectiveTargetP,
   solveDirectionBarriers,
   solveKnockoutBarrier,
   TRADING_DAYS_PER_YEAR,
+  TRAILING_STOP_HORIZON_DAYS,
 } from '../src/data/barrierSolver.ts';
 import type { Candle } from '../src/types.ts';
 
@@ -588,4 +590,126 @@ test('computePositionLimitTargets computes Long and Short presets and handles ed
   assert.equal(beyondKo[0].pnlEur, -10);
   assert.equal(beyondKo[0].pnlPct, -100);
   assert.ok(Math.abs(beyondKo[1].certPrice! - 0.8) < 1e-12);
+});
+
+test('computeTrailingStopTargets computes 5d Long/Short stops and handles edge cases', () => {
+  const spot = 100;
+  // yzVol5d > yzVol1m ensures Math.max(yzVol5d, yzVol1m) picks yzVol5d
+  const ctx = { yzVol5d: 0.3, yzVol1m: 0.2 };
+  const sigma = Math.max(ctx.yzVol5d, ctx.yzVol1m);
+
+  // Long position with KO well below stops, locking in profit above buyPrice
+  const longStops = computeTrailingStopTargets({
+    spot,
+    ctx,
+    direction: 'long',
+    koBarrier: 70,
+    bid: 3.0, // effRatio = 3.0 / (100 - 70) = 0.1
+    buyPrice: 1.5,
+    size: 100,
+  });
+  assert.equal(longStops.length, 3);
+  assert.deepEqual(
+    longStops.map((s) => s.label),
+    ['SL 5%', 'SL 10%', 'SL 25%'],
+  );
+  assert.ok(
+    longStops[0].underlyingPrice < longStops[1].underlyingPrice &&
+      longStops[1].underlyingPrice < longStops[2].underlyingPrice &&
+      longStops[2].underlyingPrice < spot,
+  );
+  for (const s of longStops) {
+    assert.equal(s.beyondKo, false);
+    const roundTrip = computeKnockoutProbability({
+      spot,
+      barrier: s.underlyingPrice,
+      direction: 'long',
+      sigma,
+      horizonDays: TRAILING_STOP_HORIZON_DAYS,
+      financingRate: 0,
+    });
+    assert.ok(Math.abs(roundTrip - s.prob) < 1e-3);
+    const expectedCert = 0.1 * (s.underlyingPrice - 70);
+    assert.ok(Math.abs(s.certPrice! - expectedCert) < 1e-12);
+    assert.ok(Math.abs(s.pnlEur! - (expectedCert - 1.5) * 100) < 1e-10);
+    assert.ok(Math.abs(s.pnlPct! - ((expectedCert - 1.5) / 1.5) * 100) < 1e-10);
+    assert.ok(s.pnlEur! > 0);
+  }
+
+  // Short position: spot < SL 25% < SL 10% < SL 5%
+  const shortStops = computeTrailingStopTargets({
+    spot,
+    ctx: { yzVol5d: 0.15, yzVol1m: 0.25 },
+    direction: 'short',
+    koBarrier: 130,
+    bid: 6.0, // effRatio = 6.0 / (130 - 100) = 0.2
+    buyPrice: 4.0,
+    size: 50,
+  });
+  assert.equal(shortStops.length, 3);
+  assert.ok(
+    spot < shortStops[2].underlyingPrice &&
+      shortStops[2].underlyingPrice < shortStops[1].underlyingPrice &&
+      shortStops[1].underlyingPrice < shortStops[0].underlyingPrice,
+  );
+  for (const s of shortStops) {
+    assert.equal(s.beyondKo, false);
+    const roundTrip = computeKnockoutProbability({
+      spot,
+      barrier: s.underlyingPrice,
+      direction: 'short',
+      sigma: 0.25,
+      horizonDays: TRAILING_STOP_HORIZON_DAYS,
+      financingRate: 0,
+    });
+    assert.ok(Math.abs(roundTrip - s.prob) < 1e-3);
+    const expectedCert = 0.2 * (130 - s.underlyingPrice);
+    assert.ok(Math.abs(s.certPrice! - expectedCert) < 1e-12);
+    assert.ok(Math.abs(s.pnlEur! - (expectedCert - 4.0) * 50) < 1e-10);
+    assert.ok(Math.abs(s.pnlPct! - ((expectedCert - 4.0) / 4.0) * 100) < 1e-10);
+  }
+
+  // Edge case: stop beyond KO barrier sets beyondKo: true and nulls cert/PnL fields
+  const tightKo = computeTrailingStopTargets({
+    spot,
+    ctx,
+    direction: 'long',
+    koBarrier: 95,
+    bid: 0.5,
+    buyPrice: 0.5,
+    size: 10,
+  });
+  assert.equal(tightKo[0].beyondKo, true);
+  assert.equal(tightKo[0].certPrice, null);
+  assert.equal(tightKo[0].pnlEur, null);
+  assert.equal(tightKo[0].pnlPct, null);
+
+  // Edge case: bid is null
+  const noBid = computeTrailingStopTargets({
+    spot,
+    ctx,
+    direction: 'long',
+    koBarrier: 70,
+    bid: null,
+    buyPrice: 1.5,
+    size: 10,
+  });
+  assert.equal(noBid[0].beyondKo, false);
+  assert.equal(noBid[0].certPrice, null);
+  assert.equal(noBid[0].pnlEur, null);
+  assert.equal(noBid[0].pnlPct, null);
+
+  // Edge case: zero vol returns []
+  assert.deepEqual(
+    computeTrailingStopTargets({
+      spot,
+      ctx: { yzVol5d: 0, yzVol1m: 0 },
+      direction: 'long',
+      koBarrier: 70,
+      bid: 3.0,
+      buyPrice: 1.5,
+      size: 10,
+    }),
+    [],
+  );
 });

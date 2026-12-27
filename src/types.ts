@@ -177,3 +177,16 @@ export interface PositionLimitTarget {
   pnlPct: number | null;
   isAhead: boolean;
 }
+
+export type TrailingStopProb = 0.05 | 0.1 | 0.25;
+
+export interface TrailingStopTarget {
+  prob: TrailingStopProb;
+  label: 'SL 5%' | 'SL 10%' | 'SL 25%';
+  underlyingPrice: number;
+  underlyingPct: number;
+  certPrice: number | null;
+  pnlEur: number | null;
+  pnlPct: number | null;
+  beyondKo: boolean;
+}

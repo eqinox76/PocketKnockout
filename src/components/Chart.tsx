@@ -40,6 +40,8 @@ import type {
   MarketSignalMarker,
   PositionLimitTarget,
   SolvedBarrier,
+  TrailingStopProb,
+  TrailingStopTarget,
 } from '../types';
 import {
   BarrierDriftPrimitive,
@@ -56,6 +58,12 @@ export const BAND_COLORS: Record<BarrierHorizonKey, string> = {
 export const LIMIT_COLORS: Record<PositionLimitTarget['key'], string> = {
   mean: '#58a6ff',
   trim: '#d29922',
+};
+
+export const TRAILING_STOP_COLORS: Record<TrailingStopProb, string> = {
+  0.05: 'rgba(163, 113, 247, 0.55)',
+  0.1: 'rgba(163, 113, 247, 0.78)',
+  0.25: '#a371f7',
 };
 
 const DIRECTION_COLORS: Record<Direction, string> = {
@@ -80,6 +88,7 @@ export interface SelectedPositionChart {
   prob1mPct: number | null;
   prob1qPct: number | null;
   limitTargets: readonly PositionLimitTarget[];
+  trailingStops: readonly TrailingStopTarget[];
 }
 
 function formatLimitEur(value: number): string {
@@ -831,6 +840,23 @@ export function Chart({
               target.certPrice !== null
                 ? `${target.label} · ${formatLimitEur(target.certPrice)}`
                 : target.label,
+          }),
+        );
+      }
+      for (const stop of selectedPosition.trailingStops) {
+        if (stop.beyondKo) continue;
+        priceLinesRef.current.push(
+          series.createPriceLine({
+            price: stop.underlyingPrice,
+            color: TRAILING_STOP_COLORS[stop.prob],
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            lineVisible: true,
+            axisLabelVisible: true,
+            title:
+              stop.certPrice !== null
+                ? `${stop.label} · ${formatLimitEur(stop.certPrice)}`
+                : stop.label,
           }),
         );
       }

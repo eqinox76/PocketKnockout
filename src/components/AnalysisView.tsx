@@ -3,6 +3,7 @@ import {
   computeKnockoutProbability,
   computeMarketContext,
   computePositionLimitTargets,
+  computeTrailingStopTargets,
   resolveEffectiveTargetP,
   solveDirectionBarriers,
 } from '../data/barrierSolver';
@@ -50,9 +51,16 @@ import type {
   StretchState,
   SymbolDef,
   TargetPMode,
+  TrailingStopTarget,
   VolState,
 } from '../types';
-import { BAND_COLORS, Chart, LIMIT_COLORS, type SelectedPositionChart } from './Chart';
+import {
+  BAND_COLORS,
+  Chart,
+  LIMIT_COLORS,
+  TRAILING_STOP_COLORS,
+  type SelectedPositionChart,
+} from './Chart';
 
 interface AnalysisViewProps {
   symbolDef: SymbolDef;
@@ -484,6 +492,22 @@ export function AnalysisView({
     });
   };
 
+  const computePosTrailingStops = (
+    pos: KoPosition,
+    cert: PositionCertInfo,
+  ): TrailingStopTarget[] => {
+    if (!stats || !marketCtx) return [];
+    return computeTrailingStopTargets({
+      spot: stats.spot,
+      ctx: marketCtx,
+      direction: cert.direction,
+      koBarrier: cert.koBarrier,
+      bid: cert.bid,
+      buyPrice: pos.buyPrice,
+      size: pos.size,
+    });
+  };
+
   const selectedPositionChart = useMemo<SelectedPositionChart | null>(() => {
     if (!selectedPositionId) return null;
     const pos = positions.find((p) => p.id === selectedPositionId);
@@ -500,6 +524,7 @@ export function AnalysisView({
       prob1mPct,
       prob1qPct,
       limitTargets: computePosLimitTargets(pos, cert),
+      trailingStops: computePosTrailingStops(pos, cert),
     };
   }, [selectedPositionId, positions, posCerts, stats?.spot, marketCtx, solverSettings.financingRate]);
 
@@ -1215,6 +1240,7 @@ export function AnalysisView({
                   const toggleSelect = () =>
                     setSelectedPositionId((prev) => (prev === pos.id ? null : pos.id));
                   const limitTargets = isSelected ? computePosLimitTargets(pos, cert) : [];
+                  const trailingStops = isSelected ? computePosTrailingStops(pos, cert) : [];
 
                   return (
                     <div
@@ -1290,7 +1316,7 @@ export function AnalysisView({
                           <span>Cost {formatEurPrice(cost)}</span>
                         )}
                       </div>
-                      {limitTargets.length > 0 && (
+                      {(limitTargets.length > 0 || trailingStops.length > 0) && (
                         <div class="pos-limits">
                           {limitTargets.map((t) => (
                             <button
@@ -1332,6 +1358,55 @@ export function AnalysisView({
                               </span>
                             </button>
                           ))}
+                          {trailingStops.length > 0 && (
+                            <>
+                              <div class="pos-limits-heading">5D TRAILING STOP</div>
+                              {trailingStops.map((s) => (
+                                <button
+                                  key={s.label}
+                                  type="button"
+                                  class="pos-limit-row"
+                                  disabled={s.certPrice === null}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (s.certPrice !== null) {
+                                      void handleCopyLimitPrice(s.certPrice);
+                                    }
+                                  }}
+                                >
+                                  <span class="pos-limit-left">
+                                    <span
+                                      class="vol-dot"
+                                      style={{ backgroundColor: TRAILING_STOP_COLORS[s.prob] }}
+                                    />
+                                    <span class="pos-limit-label">{s.label}</span>
+                                    <span class="pos-limit-sub num">
+                                      {formatPrice(s.underlyingPrice, symbolDef.decimals)} (
+                                      {formatSignedPct(s.underlyingPct, 1)})
+                                    </span>
+                                  </span>
+                                  <span class="pos-limit-right num">
+                                    {s.certPrice !== null ? (
+                                      <>
+                                        <span class="pos-limit-eur">
+                                          {formatEurPrice(s.certPrice)}
+                                        </span>
+                                        {s.pnlPct !== null && (
+                                          <span class={s.pnlPct >= 0 ? 'pct-long' : 'pct-short'}>
+                                            {formatSignedPct(s.pnlPct, 1)}
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : s.beyondKo ? (
+                                      <span class="ko-distance">Past KO</span>
+                                    ) : (
+                                      <span class="ko-distance">—</span>
+                                    )}
+                                  </span>
+                                </button>
+                              ))}
+                            </>
+                          )}
                         </div>
                       )}
                     </div>

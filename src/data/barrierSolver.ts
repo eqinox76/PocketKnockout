@@ -11,6 +11,8 @@ import type {
   StretchBandPoint,
   StretchState,
   TargetPMode,
+  TrailingStopProb,
+  TrailingStopTarget,
   VolState,
 } from '../types';
 
@@ -722,6 +724,75 @@ export function computePositionLimitTargets(
         pnlEur: null,
         pnlPct: null,
         isAhead,
+      });
+    }
+  }
+
+  return targets;
+}
+
+export const TRAILING_STOP_HORIZON_DAYS = 5;
+export const TRAILING_STOP_PROBS: readonly TrailingStopProb[] = [0.05, 0.1, 0.25];
+
+export interface TrailingStopTargetsParams {
+  spot: number;
+  ctx: Pick<MarketContext, 'yzVol5d' | 'yzVol1m'>;
+  direction: Direction;
+  koBarrier: number;
+  bid: number | null;
+  buyPrice: number;
+  size: number;
+}
+
+export function computeTrailingStopTargets(
+  params: TrailingStopTargetsParams,
+): TrailingStopTarget[] {
+  const { spot, ctx, direction, koBarrier, bid, buyPrice, size } = params;
+  if (!isPositiveFinite(spot)) return [];
+
+  const sigma = Math.max(ctx.yzVol5d, ctx.yzVol1m);
+  if (!isPositiveFinite(sigma)) return [];
+
+  const intrinsic0 = direction === 'long' ? spot - koBarrier : koBarrier - spot;
+  const effRatio =
+    bid !== null && isPositiveFinite(bid) && isPositiveFinite(intrinsic0)
+      ? bid / intrinsic0
+      : null;
+
+  const targets: TrailingStopTarget[] = [];
+  for (const prob of TRAILING_STOP_PROBS) {
+    const underlyingPrice = solveKnockoutBarrier({
+      spot,
+      direction,
+      sigma,
+      horizonDays: TRAILING_STOP_HORIZON_DAYS,
+      targetP: prob,
+      financingRate: 0,
+    });
+    if (!isPositiveFinite(underlyingPrice)) continue;
+
+    const underlyingPct = ((underlyingPrice - spot) / spot) * 100;
+    const beyondKo =
+      direction === 'long' ? underlyingPrice <= koBarrier : underlyingPrice >= koBarrier;
+    const label = `SL ${Math.round(prob * 100)}%` as TrailingStopTarget['label'];
+
+    if (!beyondKo && effRatio !== null) {
+      const intrinsicTarget =
+        direction === 'long' ? underlyingPrice - koBarrier : koBarrier - underlyingPrice;
+      const certPrice = Math.max(0, effRatio * intrinsicTarget);
+      const pnlEur = (certPrice - buyPrice) * size;
+      const pnlPct = isPositiveFinite(buyPrice) ? ((certPrice - buyPrice) / buyPrice) * 100 : null;
+      targets.push({ prob, label, underlyingPrice, underlyingPct, certPrice, pnlEur, pnlPct, beyondKo });
+    } else {
+      targets.push({
+        prob,
+        label,
+        underlyingPrice,
+        underlyingPct,
+        certPrice: null,
+        pnlEur: null,
+        pnlPct: null,
+        beyondKo,
       });
     }
   }
