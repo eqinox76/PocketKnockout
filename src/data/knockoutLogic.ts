@@ -488,7 +488,12 @@ export function isPositionCertFresh(
   cached: PositionCertInfo | null,
   asOf: string,
 ): boolean {
-  return cached !== null && cached.asOf === asOf;
+  return (
+    cached !== null &&
+    cached.asOf === asOf &&
+    cached.bid !== null &&
+    cached.ask !== null
+  );
 }
 
 function parseHsbcUidlObject(payload: unknown): unknown {
@@ -508,7 +513,7 @@ function parseHsbcUidlObject(payload: unknown): unknown {
 }
 
 const HSBC_KV_ROW_RE =
-  /<tr[^>]*>\s*<td[^>]*>([\s\S]*?)<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>\s*<\/tr>/gi;
+  /<tr[^>]*>\s*<td[^>]*>((?:(?!<\/?(?:tr|td)\b)[\s\S])*?)<\/td>\s*<td[^>]*>((?:(?!<\/?(?:tr|td)\b)[\s\S])*?)<\/td>\s*<\/tr>/gi;
 
 function stripHtmlTags(raw: string): string {
   return raw

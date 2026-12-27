@@ -414,6 +414,30 @@ test('parseHsbcSnapshotResponse extracts quoted and unquoted snapshot details an
     bid: null,
     ask: null,
   });
+
+  // Single-cell header row before Geldkurs* must not bleed into the Geldkurs* label
+  const headerHtml = `
+    <table>
+      <tr><td colspan="2">Produkt</td></tr>
+      <tr><td>Geldkurs*</td><td>6,69 EUR</td></tr>
+      <tr><td>Briefkurs*</td><td>6,70 EUR</td></tr>
+      <tr><td>Knock-out-Barriere</td><td>1,13864794 USD</td></tr>
+      <tr><td>Optionsscheintyp</td><td>Put</td></tr>
+      <tr><td>Hebel</td><td>14,93</td></tr>
+    </table>
+  `;
+  const headerPayload = {
+    uidl: JSON.stringify({ meta: 'DE000HF0ZXK3', changes: [headerHtml] }),
+  };
+  assert.deepEqual(parseHsbcSnapshotResponse(headerPayload, 'DE000HF0ZXK3'), {
+    isin: 'DE000HF0ZXK3',
+    issuer: 'HSBC',
+    direction: 'short',
+    koBarrier: 1.13864794,
+    leverage: 14.93,
+    bid: 6.69,
+    ask: 6.7,
+  });
 });
 
 test('parseUbsDetailResponse handles OpenEndTurbo fallback, MiniFuture barrier, push quotes, and mismatches', () => {
@@ -516,8 +540,8 @@ test('parseUbsDetailResponse handles OpenEndTurbo fallback, MiniFuture barrier, 
   });
 });
 
-test('isPositionCertFresh checks matching EOD asOf date', () => {
-  const cached: PositionCertInfo = {
+test('isPositionCertFresh checks matching EOD asOf date and valid bid/ask quotes', () => {
+  const unquoted: PositionCertInfo = {
     isin: 'DE000UL87L87',
     issuer: 'UBS',
     direction: 'long',
@@ -529,7 +553,14 @@ test('isPositionCertFresh checks matching EOD asOf date', () => {
     asOf: '2026-12-22',
     fetchedAt: 1_766_400_000_000,
   };
+  const quoted: PositionCertInfo = {
+    ...unquoted,
+    bid: 6.69,
+    ask: 6.7,
+    spreadPct: 0.149,
+  };
   assert.equal(isPositionCertFresh(null, '2026-12-22'), false);
-  assert.equal(isPositionCertFresh(cached, '2026-12-22'), true);
-  assert.equal(isPositionCertFresh(cached, '2026-12-23'), false);
+  assert.equal(isPositionCertFresh(unquoted, '2026-12-22'), false);
+  assert.equal(isPositionCertFresh(quoted, '2026-12-22'), true);
+  assert.equal(isPositionCertFresh(quoted, '2026-12-23'), false);
 });
