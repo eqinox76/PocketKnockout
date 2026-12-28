@@ -1,34 +1,37 @@
-import { useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import {
   formatPrice,
   formatSignedPct,
   getSpotStats,
-  SYMBOL_BY_ID,
+  sortUnderlyingsByPosition,
   SYMBOLS,
 } from '../data/symbols';
+import { loadPositionValuesBySymbol } from '../storage';
 import type { CachedEod, SymbolDef } from '../types';
 
 interface HomeViewProps {
-  historySymbols: string[];
   eodBySymbol: Readonly<Record<string, CachedEod>>;
   onSelect: (symbol: string) => void;
 }
 
-export function HomeView({ historySymbols, eodBySymbol, onSelect }: HomeViewProps) {
+export function HomeView({ eodBySymbol, onSelect }: HomeViewProps) {
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
 
+  const sortedSymbols = useMemo<SymbolDef[]>(() => {
+    const positionValues = loadPositionValuesBySymbol(SYMBOLS.map((s) => s.symbol));
+    return sortUnderlyingsByPosition(SYMBOLS, positionValues);
+  }, []);
+
   const items: SymbolDef[] = isSearching
-    ? SYMBOLS.filter(
+    ? sortedSymbols.filter(
         (u) =>
           u.symbol.toLowerCase().includes(normalizedQuery) ||
           u.name.toLowerCase().includes(normalizedQuery) ||
           u.assetClass.toLowerCase().includes(normalizedQuery),
       )
-    : historySymbols
-        .map((symbol) => SYMBOL_BY_ID.get(symbol))
-        .filter((u): u is SymbolDef => u !== undefined);
+    : sortedSymbols;
 
   return (
     <div class="view">
@@ -61,7 +64,7 @@ export function HomeView({ historySymbols, eodBySymbol, onSelect }: HomeViewProp
         </div>
       </div>
 
-      <div class="section-label">{isSearching ? 'Results' : 'Recent'}</div>
+      <div class="section-label">{isSearching ? 'Results' : 'Underlyings'}</div>
 
       <div class="underlying-list">
         {items.length === 0 ? (

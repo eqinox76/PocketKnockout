@@ -70,7 +70,16 @@ export const SYMBOL_BY_ID: ReadonlyMap<string, SymbolDef> = new Map(
   SYMBOLS.map((item) => [item.symbol, item]),
 );
 
-export const DEFAULT_HISTORY = ['DAX', 'SPX', 'NVDA', 'MSTR', 'EURUSD'] as const;
+export function sortUnderlyingsByPosition(
+  symbols: readonly SymbolDef[],
+  positionValueBySymbol: Readonly<Record<string, number>>,
+): SymbolDef[] {
+  return [...symbols].sort((a, b) => {
+    const valueDiff = (positionValueBySymbol[b.symbol] ?? 0) - (positionValueBySymbol[a.symbol] ?? 0);
+    if (valueDiff !== 0) return valueDiff;
+    return b.name.localeCompare(a.name);
+  });
+}
 
 export function getSpotStats(
   candles: readonly Candle[],

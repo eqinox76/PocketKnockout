@@ -1,20 +1,15 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { AnalysisView } from './components/AnalysisView';
 import { HomeView } from './components/HomeView';
-import { DEFAULT_HISTORY, SYMBOL_BY_ID, SYMBOLS } from './data/symbols';
-import { loadAllCachedEod, loadHistory, recordHistory, saveCachedEod } from './storage';
+import { SYMBOL_BY_ID, SYMBOLS } from './data/symbols';
+import { loadAllCachedEod, saveCachedEod } from './storage';
 import type { CachedEod } from './types';
-
-const VALID_SYMBOLS = new Set(SYMBOL_BY_ID.keys());
 
 interface HistoryState {
   symbol?: string;
 }
 
 export function App() {
-  const [history, setHistory] = useState<string[]>(() =>
-    loadHistory(VALID_SYMBOLS, DEFAULT_HISTORY),
-  );
   const [eodBySymbol, setEodBySymbol] = useState<Record<string, CachedEod>>(() =>
     loadAllCachedEod(SYMBOLS.map((s) => s.symbol)),
   );
@@ -39,7 +34,6 @@ export function App() {
 
   function openUnderlying(symbol: string) {
     if (!SYMBOL_BY_ID.has(symbol)) return;
-    setHistory((prev) => recordHistory(prev, symbol));
     setSelectedSymbol(symbol);
     window.history.pushState({ symbol } satisfies HistoryState, '');
   }
@@ -68,7 +62,6 @@ export function App() {
         />
       ) : (
         <HomeView
-          historySymbols={history}
           eodBySymbol={eodBySymbol}
           onSelect={openUnderlying}
         />

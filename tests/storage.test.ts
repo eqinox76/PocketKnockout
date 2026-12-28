@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_HISTORY, getSpotStats, SYMBOL_BY_ID, SYMBOLS } from '../src/data/symbols.ts';
+import {
+  getSpotStats,
+  sortUnderlyingsByPosition,
+  SYMBOL_BY_ID,
+  SYMBOLS,
+} from '../src/data/symbols.ts';
 import {
   DEFAULT_SOLVER_SETTINGS,
   isValidIsoDate,
@@ -8,13 +13,12 @@ import {
   loadCachedEod,
   loadCachedFan,
   loadCachedSolvedKnockouts,
-  loadHistory,
   loadPositionCert,
   loadPositions,
+  loadPositionValuesBySymbol,
   loadSolverSettings,
   normalizeIsin,
   parsePositionPrice,
-  recordHistory,
   saveCachedEod,
   saveCachedFan,
   saveCachedSolvedKnockouts,
@@ -117,19 +121,36 @@ test('EOD storage persists, reloads, and validates cached candles', () => {
   });
 });
 
-test('history storage loads fallback, filters invalid symbols, and moves recent symbol first', () => {
-  withMockLocalStorage((store) => {
-    const valid = new Set(SYMBOL_BY_ID.keys());
-    const fallback = ['DAX', 'SPX', 'NVDA'];
+test('loadPositionValuesBySymbol sums live bid or buyPrice fallback per symbol and sortUnderlyingsByPosition sorts by value desc then name desc', () => {
+  withMockLocalStorage(() => {
+    savePositions('DAX', [
+      { id: 'd1', isin: 'DE000VJ70064', buyDate: '2026-12-20', buyPrice: 10, size: 5 },
+      { id: 'd2', isin: 'DE000HS12345', buyDate: '2026-12-21', buyPrice: 2, size: 100 },
+    ]);
+    savePositionCert({
+      isin: 'DE000VJ70064',
+      issuer: 'VON',
+      direction: 'long',
+      leverage: 7.31,
+      koBarrier: 22000,
+      bid: 20, // 5 * 20 = 100 (instead of 5 * 10 = 50)
+      ask: 20.1,
+      spreadPct: 0.4975,
+      asOf: '2026-12-22',
+      fetchedAt: 1_766_400_000_000,
+    });
+    savePositions('NVDA', [
+      { id: 'n1', isin: 'DE000SG99999', buyDate: '2026-12-20', buyPrice: 5, size: 100 }, // 500
+    ]);
 
-    assert.deepEqual(loadHistory(valid, fallback), fallback);
+    const values = loadPositionValuesBySymbol(SYMBOLS.map((s) => s.symbol));
+    assert.deepEqual(values, { DAX: 300, NVDA: 500 });
 
-    const next = recordHistory(fallback, 'EURUSD');
-    assert.deepEqual(next, ['EURUSD', 'DAX', 'SPX', 'NVDA']);
-    assert.deepEqual(loadHistory(valid, fallback), ['EURUSD', 'DAX', 'SPX', 'NVDA']);
-
-    store.set('pk.history.v1', JSON.stringify(['UNKNOWN', 'SAP', 'SAP', 123]));
-    assert.deepEqual(loadHistory(valid, fallback), ['SAP']);
+    const sorted = sortUnderlyingsByPosition(SYMBOLS, values);
+    assert.deepEqual(
+      sorted.map((s) => s.symbol),
+      ['NVDA', 'DAX', 'SAP', 'SPX', 'NDX', 'MSTR', 'EURUSD'],
+    );
   });
 });
 
@@ -142,9 +163,6 @@ test('symbol catalog provides valid Yahoo and issuer mappings plus spot stats', 
   assert.equal(mstr.yahooSymbol, 'MSTR');
   assert.equal(mstr.issuers.hsbc, 'US5949724083');
   assert.equal(mstr.issuers.sg, 4016);
-
-  assert.ok(DEFAULT_HISTORY.includes('MSTR'));
-  assert.ok(DEFAULT_HISTORY.includes('EURUSD'));
 
   for (const sym of SYMBOLS) {
     const { hsbc, sg, ubs, vontobel } = sym.issuers;

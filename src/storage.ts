@@ -15,7 +15,6 @@ import type {
   TargetPMode,
 } from './types';
 
-const HISTORY_KEY = 'pk.history.v1';
 const EOD_KEY_PREFIX = 'pk.eod.v2.';
 const FAN_KEY_PREFIX = 'pk.fan.v1.';
 const KO_BARRIER_KEY_PREFIX = 'pk.ko.v2.';
@@ -77,40 +76,6 @@ function isValidCachedEod(data: unknown): data is CachedEod {
   }
 
   return true;
-}
-
-export function loadHistory(
-  validSymbols: ReadonlySet<string>,
-  fallback: readonly string[],
-): string[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [...fallback];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [...fallback];
-
-    const seen = new Set<string>();
-    const result: string[] = [];
-    for (const item of parsed) {
-      if (typeof item === 'string' && validSymbols.has(item) && !seen.has(item)) {
-        seen.add(item);
-        result.push(item);
-      }
-    }
-    return result.length > 0 ? result : [...fallback];
-  } catch {
-    return [...fallback];
-  }
-}
-
-export function recordHistory(current: readonly string[], symbol: string): string[] {
-  const next = [symbol, ...current.filter((s) => s !== symbol)];
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota or private-mode errors
-  }
-  return next;
 }
 
 export function loadCachedEod(symbol: string): CachedEod | null {
@@ -437,4 +402,21 @@ export function savePositionCert(info: PositionCertInfo): void {
   } catch {
     // Ignore storage quota or private-mode errors
   }
+}
+
+export function loadPositionValuesBySymbol(symbols: readonly string[]): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const symbol of symbols) {
+    const positions = loadPositions(symbol);
+    if (positions.length === 0) continue;
+    let total = 0;
+    for (const pos of positions) {
+      const cert = loadPositionCert(pos.isin);
+      total += pos.size * (cert?.bid ?? pos.buyPrice);
+    }
+    if (total > 0) {
+      result[symbol] = total;
+    }
+  }
+  return result;
 }
