@@ -113,5 +113,15 @@ export async function handleProxyRequest(
   });
 }
 
-export const onRequestPost = (context: { request: Request }): Promise<Response> =>
-  handleProxyRequest(context.request);
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    if (pathname === '/api/proxy') {
+      if (request.method !== 'POST') {
+        return Response.json({ error: 'Method not allowed' }, { status: 405 });
+      }
+      return handleProxyRequest(request);
+    }
+    return new Response('Not found', { status: 404 });
+  },
+};

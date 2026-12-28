@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { handleProxyRequest } from '../functions/api/proxy.ts';
+import worker, { handleProxyRequest } from '../worker/index.ts';
 
 function makeProxyRequest(body: unknown): Request {
   return new Request('https://example.pages.dev/api/proxy', {
@@ -176,3 +176,13 @@ test('proxy returns 502 when upstream fetch throws', async () => {
   assert.equal(res.status, 502);
   assert.deepEqual(await res.json(), { error: 'Upstream request failed' });
 });
+
+test('worker returns 405 for GET /api/proxy and 404 for unknown API paths', async () => {
+  const getRes = await worker.fetch(new Request('https://example.workers.dev/api/proxy'));
+  assert.equal(getRes.status, 405);
+  assert.deepEqual(await getRes.json(), { error: 'Method not allowed' });
+
+  const notFoundRes = await worker.fetch(new Request('https://example.workers.dev/api/other'));
+  assert.equal(notFoundRes.status, 404);
+});
+
