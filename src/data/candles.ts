@@ -143,8 +143,8 @@ export function zoomLogicalRange(
   };
 }
 
-const INITIAL_DAILY_PAST_BARS = 75;
-const INITIAL_DAILY_FUTURE_BARS = 68;
+const INITIAL_DAILY_PAST_BARS = 42;
+const INITIAL_DAILY_FUTURE_BARS = 21;
 const INITIAL_DAILY_EMPTY_MARGIN_BARS = 5;
 
 export function buildInitialDailyRange(

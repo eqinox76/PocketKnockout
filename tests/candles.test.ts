@@ -40,9 +40,9 @@ test('resolution helpers build zoomed-in 1d initial range and switch with hyster
   assert.equal(logicalSpanDays({ from: 10, to: 50 }, '1w'), 280);
   assert.equal(logicalSpanDays({ from: 50, to: 10 }, '1w'), 0);
 
-  // Standard 5Y series with 6M fan stays below the 260-day switch threshold
+  // Standard 5Y series with 6M fan opens at 2M past + 1M future, well below the 260-day switch threshold
   const fullRange = buildInitialDailyRange(1250, 1376);
-  assert.deepEqual(fullRange, { from: 1174, to: 1317 });
+  assert.deepEqual(fullRange, { from: 1207, to: 1270 });
   assert.ok(logicalSpanDays(fullRange, '1d') < 260);
 
   // Short series without fan clamps from to 0 and adds 5-bar right margin
