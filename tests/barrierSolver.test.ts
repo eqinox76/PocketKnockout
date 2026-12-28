@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeAtr14,
+  computeCurrentLeverage,
   computeKnockoutProbability,
   computeMarketContext,
   computeMarketHistory,
@@ -749,4 +750,16 @@ test('computeTrailingStopTargets computes 1x/1.5x Chandelier ATR stops and handl
     }),
     [],
   );
+});
+
+test('computeCurrentLeverage computes gearing from spot and barrier and handles edge cases', () => {
+  assert.equal(computeCurrentLeverage(24000, 22000, 'long'), 12);
+  assert.equal(computeCurrentLeverage(24000, 26000, 'short'), 12);
+  assert.equal(computeCurrentLeverage(23000, 22000, 'long'), 23);
+  assert.equal(computeCurrentLeverage(22000, 22000, 'long'), null);
+  assert.equal(computeCurrentLeverage(21000, 22000, 'long'), null);
+  assert.equal(computeCurrentLeverage(26000, 26000, 'short'), null);
+  assert.equal(computeCurrentLeverage(27000, 26000, 'short'), null);
+  assert.equal(computeCurrentLeverage(0, 22000, 'long'), null);
+  assert.equal(computeCurrentLeverage(24000, 0, 'long'), null);
 });

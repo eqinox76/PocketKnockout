@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
+  computeCurrentLeverage,
   computeKnockoutProbability,
   computeMarketContext,
   computePositionLimitTargets,
@@ -1235,6 +1236,9 @@ export function AnalysisView({
                     cert.direction === 'long' ? 'ko-card--long' : 'ko-card--short';
                   const dirPillClass =
                     cert.direction === 'long' ? 'pos-dir-pill--long' : 'pos-dir-pill--short';
+                  const currentLeverage = stats
+                    ? computeCurrentLeverage(stats.spot, cert.koBarrier, cert.direction)
+                    : cert.leverage;
                   const distPct =
                     stats && stats.spot !== 0
                       ? ((cert.koBarrier - stats.spot) / stats.spot) * 100
@@ -1273,7 +1277,9 @@ export function AnalysisView({
                           <span class={`pos-dir-pill ${dirPillClass}`}>
                             {cert.direction === 'long' ? 'LONG' : 'SHORT'}
                           </span>
-                          <span class="ko-leverage num">{cert.leverage.toFixed(1)}x</span>
+                          <span class="ko-leverage num">
+                            {currentLeverage !== null ? `${currentLeverage.toFixed(1)}x` : '—'}
+                          </span>
                           <span class="pos-isin num">{pos.isin}</span>
                         </span>
                         <div class="pos-card-actions">

@@ -856,3 +856,16 @@ export function computeTrailingStopTargets(
 
   return targets;
 }
+
+/**
+ * Current leverage (gearing) of a KO certificate at the given underlying spot price.
+ */
+export function computeCurrentLeverage(
+  spot: number,
+  koBarrier: number,
+  direction: Direction,
+): number | null {
+  if (!isPositiveFinite(spot) || !isPositiveFinite(koBarrier)) return null;
+  const distance = direction === 'long' ? spot - koBarrier : koBarrier - spot;
+  return isPositiveFinite(distance) ? spot / distance : null;
+}
