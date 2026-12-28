@@ -182,8 +182,8 @@ function fetchVontobelForTargets(
 
   for (const target of targets) {
     const dirKey = target.direction === 'long' ? 1 : 2;
-    const min = Number(formatBound(target.minBarrier, symbolDef.decimals));
-    const max = Number(formatBound(target.maxBarrier, symbolDef.decimals));
+    const min = Math.floor(target.minBarrier);
+    const max = Math.ceil(target.maxBarrier);
 
     for (const spec of VONTOBEL_OPEN_END_SPECS) {
       tasks.push(
