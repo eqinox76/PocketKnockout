@@ -289,10 +289,21 @@ export function Chart({
       minMove,
     };
 
+    const desktopQuery = window.matchMedia('(min-width: 768px)');
+    const getChartSizing = (isDesktop: boolean) => ({
+      fontSize: isDesktop ? 13 : 12,
+      lineWidth: (isDesktop ? 2 : 1) as 1 | 2,
+      smaColor: isDesktop ? 'rgba(227, 179, 65, 0.85)' : 'rgba(227, 179, 65, 0.7)',
+      stretchLowColor: isDesktop ? 'rgba(46, 160, 67, 0.65)' : 'rgba(46, 160, 67, 0.45)',
+      stretchHighColor: isDesktop ? 'rgba(248, 81, 73, 0.65)' : 'rgba(248, 81, 73, 0.45)',
+    });
+    const initialSizing = getChartSizing(desktopQuery.matches);
+
     const chart = createChart(container, {
       layout: {
         background: { type: ColorType.Solid, color: '#0d1117' },
         textColor: '#8b949e',
+        fontSize: initialSizing.fontSize,
       },
       grid: {
         vertLines: { color: '#161b22' },
@@ -322,8 +333,8 @@ export function Chart({
     const markersPlugin = createSeriesMarkers(series, []);
 
     const smaSeries = chart.addSeries(LineSeries, {
-      color: 'rgba(227, 179, 65, 0.7)',
-      lineWidth: 1,
+      color: initialSizing.smaColor,
+      lineWidth: initialSizing.lineWidth,
       priceFormat,
       priceLineVisible: false,
       lastValueVisible: false,
@@ -331,8 +342,8 @@ export function Chart({
     });
 
     const stretchLowSeries = chart.addSeries(LineSeries, {
-      color: 'rgba(46, 160, 67, 0.45)',
-      lineWidth: 1,
+      color: initialSizing.stretchLowColor,
+      lineWidth: initialSizing.lineWidth,
       lineStyle: LineStyle.Dotted,
       priceFormat,
       priceLineVisible: false,
@@ -341,8 +352,8 @@ export function Chart({
     });
 
     const stretchHighSeries = chart.addSeries(LineSeries, {
-      color: 'rgba(248, 81, 73, 0.45)',
-      lineWidth: 1,
+      color: initialSizing.stretchHighColor,
+      lineWidth: initialSizing.lineWidth,
       lineStyle: LineStyle.Dotted,
       priceFormat,
       priceLineVisible: false,
@@ -360,6 +371,21 @@ export function Chart({
     });
     const fanPrimitive = new FanPrimitive();
     medianSeries.attachPrimitive(fanPrimitive);
+
+    const onDesktopQueryChange = (event: MediaQueryListEvent) => {
+      const sizing = getChartSizing(event.matches);
+      chart.applyOptions({ layout: { fontSize: sizing.fontSize } });
+      smaSeries.applyOptions({ color: sizing.smaColor, lineWidth: sizing.lineWidth });
+      stretchLowSeries.applyOptions({
+        color: sizing.stretchLowColor,
+        lineWidth: sizing.lineWidth,
+      });
+      stretchHighSeries.applyOptions({
+        color: sizing.stretchHighColor,
+        lineWidth: sizing.lineWidth,
+      });
+    };
+    desktopQuery.addEventListener('change', onDesktopQueryChange);
 
     let disposed = false;
     let unlockRafId = 0;
@@ -604,6 +630,7 @@ export function Chart({
       container.removeEventListener('touchmove', onTouchMove, { capture: true });
       container.removeEventListener('touchend', onTouchEnd, { capture: true });
       container.removeEventListener('touchcancel', onTouchCancel, { capture: true });
+      desktopQuery.removeEventListener('change', onDesktopQueryChange);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
       markersPlugin.detach();
       series.detachPrimitive(barrierPrimitive);

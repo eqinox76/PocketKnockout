@@ -1174,3 +1174,192 @@ button {
   letter-spacing: 0.06em;
   color: var(--muted);
 }
+
+@media (min-width: 768px) {
+  .top-bar {
+    padding: 12px 24px;
+  }
+
+  .app-title {
+    font-size: 18px;
+  }
+
+  .search-bar,
+  .section-label,
+  .underlying-list,
+  .analysis-lower-scroll {
+    padding-left: max(24px, calc((100% - 1080px) / 2));
+    padding-right: max(24px, calc((100% - 1080px) / 2));
+  }
+
+  .section-label {
+    font-size: 12px;
+    padding-top: 12px;
+    padding-bottom: 8px;
+  }
+
+  .underlying-row {
+    padding: 14px 18px;
+  }
+
+  .underlying-symbol,
+  .underlying-price {
+    font-size: 16px;
+  }
+
+  .underlying-name,
+  .underlying-change {
+    font-size: 13px;
+  }
+
+  .asset-pill {
+    font-size: 11px;
+  }
+
+  .analysis-header {
+    padding: 10px 24px;
+  }
+
+  .back-btn {
+    width: 38px;
+    height: 38px;
+    font-size: 19px;
+  }
+
+  .analysis-symbol,
+  .analysis-price {
+    font-size: 18px;
+  }
+
+  .analysis-name,
+  .analysis-change {
+    font-size: 13px;
+  }
+
+  .analysis-chart-pane {
+    flex: 0 0 48%;
+  }
+
+  .chart-status {
+    top: 12px;
+    left: 14px;
+    gap: 8px;
+  }
+
+  .chart-badge {
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+
+  .chart-res-badge {
+    top: 12px;
+    right: 78px;
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+
+  .analysis-lower-scroll {
+    padding-top: 14px;
+    padding-bottom: 24px;
+  }
+
+  .gate-wrap {
+    margin-bottom: 12px;
+  }
+
+  .gate-strip {
+    min-height: 40px;
+    padding: 6px 14px;
+    gap: 10px;
+  }
+
+  .gate-pill {
+    padding: 3px 9px;
+    font-size: 12px;
+  }
+
+  .gate-metrics,
+  .gate-chevron,
+  .gate-diag-item,
+  .gate-info-box,
+  .gate-control-label,
+  .solver-pill {
+    font-size: 13px;
+  }
+
+  .ko-columns {
+    gap: 14px;
+  }
+
+  .ko-col-header {
+    padding: 4px 6px 8px;
+    font-size: 13px;
+  }
+
+  .ko-col-badge {
+    font-size: 12px;
+  }
+
+  .ko-list {
+    gap: 10px;
+  }
+
+  .ko-card {
+    padding: 12px 14px;
+    gap: 6px;
+  }
+
+  .ko-band-tag,
+  .ko-distance,
+  .ko-price-row,
+  .ko-status-text,
+  .ko-status-retry {
+    font-size: 13px;
+  }
+
+  .ko-leverage {
+    font-size: 15px;
+  }
+
+  .ko-barrier {
+    font-size: 14px;
+  }
+
+  .ko-spread {
+    font-size: 12px;
+  }
+
+  .positions-section {
+    margin-top: 18px;
+    padding-top: 14px;
+    gap: 10px;
+  }
+
+  .positions-title {
+    font-size: 13px;
+  }
+
+  .pos-add-btn {
+    padding: 6px 14px;
+    font-size: 13px;
+  }
+
+  .pos-empty,
+  .pos-isin,
+  .pos-limit-label,
+  .pos-limit-sub,
+  .pos-limit-right,
+  .pos-btn {
+    font-size: 13px;
+  }
+
+  .pos-dir-pill,
+  .pos-limits-heading {
+    font-size: 11px;
+  }
+
+  .pos-input {
+    height: 40px;
+    font-size: 14px;
+  }
+}
