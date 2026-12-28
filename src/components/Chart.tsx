@@ -240,7 +240,20 @@ export function Chart({
   const resolutionRef = useRef<CandleResolution>('1d');
   const isSwitchingRef = useRef(false);
   const didFitRef = useRef(false);
+  const unlockRafRef = useRef(0);
   const [resolution, setResolution] = useState<CandleResolution>('1d');
+
+  const scheduleSwitchUnlock = () => {
+    if (unlockRafRef.current !== 0) {
+      window.cancelAnimationFrame(unlockRafRef.current);
+    }
+    unlockRafRef.current = window.requestAnimationFrame(() => {
+      unlockRafRef.current = 0;
+      if (chartRef.current !== null) {
+        isSwitchingRef.current = false;
+      }
+    });
+  };
 
   const asOf = candles.length > 0 ? candles[candles.length - 1].time : '';
   const weeklyCandles = useMemo(() => aggregateWeeklyCandles(candles), [candles]);
@@ -388,7 +401,6 @@ export function Chart({
     desktopQuery.addEventListener('change', onDesktopQueryChange);
 
     let disposed = false;
-    let unlockRafId = 0;
 
     const onVisibleLogicalRangeChange = (range: LogicalRange | null) => {
       if (!range || isSwitchingRef.current || dailyRef.current.length === 0) {
@@ -455,12 +467,7 @@ export function Chart({
         chart.timeScale().setVisibleLogicalRange(mappedRange);
 
         // Keep switching locked until the queued ApplyRange executes in the next animation frame.
-        unlockRafId = window.requestAnimationFrame(() => {
-          unlockRafId = 0;
-          if (!disposed) {
-            isSwitchingRef.current = false;
-          }
-        });
+        scheduleSwitchUnlock();
       });
     };
 
@@ -622,8 +629,9 @@ export function Chart({
 
     return () => {
       disposed = true;
-      if (unlockRafId !== 0) {
-        window.cancelAnimationFrame(unlockRafId);
+      if (unlockRafRef.current !== 0) {
+        window.cancelAnimationFrame(unlockRafRef.current);
+        unlockRafRef.current = 0;
       }
       isSwitchingRef.current = false;
       container.removeEventListener('touchstart', onTouchStart, { capture: true });
@@ -703,6 +711,7 @@ export function Chart({
 
     if (!didFitRef.current) {
       isSwitchingRef.current = true;
+      let scheduledUnlock = false;
       try {
         resolutionRef.current = '1d';
         setResolution('1d');
@@ -731,8 +740,12 @@ export function Chart({
           .timeScale()
           .setVisibleLogicalRange(buildInitialDailyRange(candles.length, dailyTimeline.length));
         didFitRef.current = true;
+        scheduleSwitchUnlock();
+        scheduledUnlock = true;
       } finally {
-        isSwitchingRef.current = false;
+        if (!scheduledUnlock) {
+          isSwitchingRef.current = false;
+        }
       }
       return;
     }
@@ -902,7 +915,7 @@ export function Chart({
     }
 
     const chart = chartRef.current;
-    if (chart && didFitRef.current) {
+    if (chart && didFitRef.current && !isSwitchingRef.current) {
       const ts = chart.timeScale();
       ts.scrollToPosition(ts.scrollPosition(), false);
     }
