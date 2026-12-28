@@ -149,15 +149,38 @@ test('loadPositionValuesBySymbol sums live bid or buyPrice fallback per symbol a
     const sorted = sortUnderlyingsByPosition(SYMBOLS, values);
     assert.deepEqual(
       sorted.map((s) => s.symbol),
-      ['NVDA', 'DAX', 'SAP', 'SPX', 'NDX', 'MSTR', 'EURUSD'],
+      ['NVDA', 'DAX', 'SXXP', 'SPCX', 'SAP', 'SPX', 'NDX', 'MSTR', 'UKX', 'EURUSD', 'ANT'],
     );
   });
 });
 
 test('symbol catalog provides valid Yahoo and issuer mappings plus spot stats', () => {
-  assert.equal(SYMBOLS.length, 7);
+  assert.equal(SYMBOLS.length, 11);
   const dax = SYMBOL_BY_ID.get('DAX')!;
   assert.equal(dax.yahooSymbol, '^GDAXI');
+
+  const sxxp = SYMBOL_BY_ID.get('SXXP')!;
+  assert.equal(sxxp.yahooSymbol, '^STOXX');
+  assert.equal(sxxp.issuers.vontobel, 141202225);
+
+  const ukx = SYMBOL_BY_ID.get('UKX')!;
+  assert.equal(ukx.yahooSymbol, '^FTSE');
+  assert.equal(ukx.issuers.sg, 461);
+  assert.equal(ukx.issuers.vontobel, 69);
+
+  const ant = SYMBOL_BY_ID.get('ANT')!;
+  assert.equal(ant.yahooSymbol, 'ANT');
+  assert.equal(ant.issuers.hsbc, 'US03703U1079');
+  assert.equal(ant.issuers.sg, 5963);
+  assert.equal(ant.issuers.ubs, 70166469);
+  assert.equal(ant.issuers.vontobel, 8008039004);
+
+  const spcx = SYMBOL_BY_ID.get('SPCX')!;
+  assert.equal(spcx.yahooSymbol, 'SPCX');
+  assert.equal(spcx.issuers.hsbc, 'US84615Q1031');
+  assert.equal(spcx.issuers.sg, 5816);
+  assert.equal(spcx.issuers.ubs, 65120375);
+  assert.equal(spcx.issuers.vontobel, 5909457359);
 
   const mstr = SYMBOL_BY_ID.get('MSTR')!;
   assert.equal(mstr.yahooSymbol, 'MSTR');
