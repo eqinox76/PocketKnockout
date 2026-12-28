@@ -1,4 +1,4 @@
-import { CapacitorHttp } from '@capacitor/core';
+import { httpGet, httpPost } from './http';
 import type {
   Direction,
   KnockoutCert,
@@ -108,7 +108,7 @@ async function fetchHsbcTarget(
   const url = `${HSBC_ORIGIN}/web-htde-tip-zertifikate-main/?components=${HSBC_COMPONENTS}&pagepath=${HSBC_PAGEPATH}&ctx=&v-${now}`;
   const body = `v-browserDetails=1&theme=hsbc&v-appId=myApp&v-sh=900&v-sw=1440&v-cw=1440&v-ch=900&v-curdate=${now}&v-tzo=-60&v-dstd=0&v-rtzo=-60&v-dston=false&v-vw=1440&v-vh=900&v-loc=${vLoc}`;
 
-  const response = await CapacitorHttp.post({
+  const response = await httpPost({
     url,
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -117,8 +117,7 @@ async function fetchHsbcTarget(
       'User-Agent': USER_AGENT,
     },
     data: body,
-    connectTimeout: TIMEOUT_MS,
-    readTimeout: TIMEOUT_MS,
+    timeoutMs: TIMEOUT_MS,
   });
 
   if (response.status < 200 || response.status >= 300) {
@@ -152,14 +151,13 @@ function fetchSgForTargets(
     for (const classId of SG_OPEN_END_TYPES) {
       const url = `${SG_SEARCH_URL}?AssetId=${sgId}&ProductClassificationId=${classId}&CallPutRadio=${callPut}&Barrier1From=${min}&Barrier1To=${max}&PageNum=1&PageSize=${PAGE_SIZE}`;
       tasks.push(
-        CapacitorHttp.get({
+        httpGet({
           url,
           headers: {
             Accept: 'application/json',
             'User-Agent': USER_AGENT,
           },
-          connectTimeout: TIMEOUT_MS,
-          readTimeout: TIMEOUT_MS,
+          timeoutMs: TIMEOUT_MS,
         }).then((response) => {
           if (response.status < 200 || response.status >= 300) {
             throw new Error(`SG HTTP ${response.status}`);
@@ -189,7 +187,7 @@ function fetchVontobelForTargets(
 
     for (const spec of VONTOBEL_OPEN_END_SPECS) {
       tasks.push(
-        CapacitorHttp.post({
+        httpPost({
           url: VONTOBEL_SEARCH_URL,
           headers: {
             Accept: 'application/json',
@@ -206,8 +204,7 @@ function fetchVontobelForTargets(
               { property: spec.barrierProp, selectedItem: { min, max } },
             ],
           },
-          connectTimeout: TIMEOUT_MS,
-          readTimeout: TIMEOUT_MS,
+          timeoutMs: TIMEOUT_MS,
         }).then((response) => {
           if (response.status < 200 || response.status >= 300) {
             throw new Error(`Vontobel HTTP ${response.status}`);
@@ -224,14 +221,13 @@ function fetchVontobelForTargets(
 async function ensureUbsCookie(): Promise<string> {
   if (ubsCookieHeader) return ubsCookieHeader;
 
-  const response = await CapacitorHttp.get({
+  const response = await httpGet({
     url: UBS_DISCLAIMER_URL,
     disableRedirects: true,
     headers: {
       'User-Agent': USER_AGENT,
     },
-    connectTimeout: TIMEOUT_MS,
-    readTimeout: TIMEOUT_MS,
+    timeoutMs: TIMEOUT_MS,
   });
 
   const cookie = extractCookieHeader(response.headers);
@@ -376,15 +372,14 @@ async function fetchUbsForTargets(
     for (const productType of productTypes) {
       const url = `${UBS_LIST_URL}?productType=${productType}&underlying=${ubsId}&formattedDirection=${dir}&koLevelRefCurAbsolute-start=${min}&koLevelRefCurAbsolute-end=${max}&page=1&pageSize=${PAGE_SIZE}`;
       tasks.push(
-        CapacitorHttp.get({
+        httpGet({
           url,
           headers: {
             Accept: 'application/json',
             Cookie: cookie,
             'User-Agent': USER_AGENT,
           },
-          connectTimeout: TIMEOUT_MS,
-          readTimeout: TIMEOUT_MS,
+          timeoutMs: TIMEOUT_MS,
         }).then((response) => {
           if (response.status < 200 || response.status >= 300) {
             throw new Error(`UBS HTTP ${response.status}`);
@@ -478,14 +473,13 @@ export async function fetchKnockoutsForTargets(
 
 async function fetchSgByIsin(isin: string): Promise<RawPositionCert | null> {
   const url = `${SG_SEARCH_URL}?FreeText=${encodeURIComponent(isin)}&PageNum=1&PageSize=5`;
-  const response = await CapacitorHttp.get({
+  const response = await httpGet({
     url,
     headers: {
       Accept: 'application/json',
       'User-Agent': USER_AGENT,
     },
-    connectTimeout: TIMEOUT_MS,
-    readTimeout: TIMEOUT_MS,
+    timeoutMs: TIMEOUT_MS,
   });
 
   if (response.status < 200 || response.status >= 300) {
@@ -499,7 +493,7 @@ async function fetchSgByIsin(isin: string): Promise<RawPositionCert | null> {
 async function fetchVontobelByIsin(isin: string): Promise<RawPositionCert | null> {
   const results = await Promise.allSettled(
     VONTOBEL_OPEN_END_SPECS.map((spec) =>
-      CapacitorHttp.post({
+      httpPost({
         url: VONTOBEL_SEARCH_URL,
         headers: {
           Accept: 'application/json',
@@ -512,8 +506,7 @@ async function fetchVontobelByIsin(isin: string): Promise<RawPositionCert | null
           pageSize: 5,
           query: isin,
         },
-        connectTimeout: TIMEOUT_MS,
-        readTimeout: TIMEOUT_MS,
+        timeoutMs: TIMEOUT_MS,
       }).then((response) => {
         if (response.status < 200 || response.status >= 300) {
           throw new Error(`Vontobel HTTP ${response.status}`);
@@ -534,15 +527,14 @@ async function fetchVontobelByIsin(isin: string): Promise<RawPositionCert | null
 
 async function fetchUbsByIsin(isin: string): Promise<RawPositionCert | null> {
   const cookie = await ensureUbsCookie();
-  const response = await CapacitorHttp.get({
+  const response = await httpGet({
     url: `${UBS_DETAIL_URL}/${encodeURIComponent(isin)}`,
     headers: {
       Accept: 'application/json',
       Cookie: cookie,
       'User-Agent': USER_AGENT,
     },
-    connectTimeout: TIMEOUT_MS,
-    readTimeout: TIMEOUT_MS,
+    timeoutMs: TIMEOUT_MS,
   });
 
   if (response.status < 200 || response.status >= 300) {
@@ -582,7 +574,7 @@ async function fetchHsbcByIsin(isin: string): Promise<RawPositionCert | null> {
   const url = `${HSBC_ORIGIN}/web-htde-tip-zertifikate-main/?components=${HSBC_DETAIL_COMPONENTS}&pagepath=${HSBC_DETAIL_PAGEPATH}&ctx=&v-${now}`;
   const body = `v-browserDetails=1&theme=hsbc&v-appId=myApp&v-sh=900&v-sw=1440&v-cw=1440&v-ch=900&v-curdate=${now}&v-tzo=-60&v-dstd=0&v-rtzo=-60&v-dston=false&v-vw=1440&v-vh=900&v-loc=${vLoc}`;
 
-  const response = await CapacitorHttp.post({
+  const response = await httpPost({
     url,
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -591,8 +583,7 @@ async function fetchHsbcByIsin(isin: string): Promise<RawPositionCert | null> {
       'User-Agent': USER_AGENT,
     },
     data: body,
-    connectTimeout: TIMEOUT_MS,
-    readTimeout: TIMEOUT_MS,
+    timeoutMs: TIMEOUT_MS,
   });
 
   if (response.status < 200 || response.status >= 300) {
