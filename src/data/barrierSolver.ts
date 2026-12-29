@@ -1,4 +1,5 @@
 import type {
+  AssetClass,
   BarrierHorizonKey,
   Candle,
   Direction,
@@ -18,6 +19,8 @@ import type {
 
 export const TRADING_DAYS_PER_YEAR = 252;
 export const STRETCH_Z_THRESHOLD = 1.25;
+export const FX_TREND_SMA200_PCT = 1;
+export const FX_PULLBACK_Z_THRESHOLD = 0.5;
 export const VOL_ACCEL_EXPANDING = 1.05;
 export const VOL_HIGH_PERCENTILE = 80;
 export const CALM_TARGET_P = 0.05;
@@ -362,7 +365,10 @@ function computeDownUpRatio(logReturns: readonly number[], windowDays = 21): num
 /**
  * 2-axis EOD & volatility market context (Stretch + Vol/Tail-Risk state).
  */
-export function computeMarketContext(candles: readonly Candle[]): MarketContext | null {
+export function computeMarketContext(
+  candles: readonly Candle[],
+  assetClass: AssetClass = 'Equity',
+): MarketContext | null {
   if (candles.length < MIN_CONTEXT_CANDLES) return null;
 
   const last = candles[candles.length - 1];
@@ -433,7 +439,7 @@ export function computeMarketContext(candles: readonly Candle[]): MarketContext 
   }
 
   const downUpRatio = computeDownUpRatio(logReturns, 21);
-  const { longBias, shortBias } = classifyBiases(stretchState, volState, sma200Pct);
+  const { longBias, shortBias } = classifyBiases(z20, stretchState, volState, sma200Pct, assetClass);
 
   return {
     asOf: last.time,
@@ -476,11 +482,56 @@ function classifyVolState(volAccel: number, volPct1y: number): VolState {
         : 'calm';
 }
 
-function classifyBiases(
+function classifyFxBiases(
+  z20: number,
   stretchState: StretchState,
   volState: VolState,
   sma200Pct: number | null,
 ): { longBias: DirectionBias; shortBias: DirectionBias } {
+  if (volState === 'spike') {
+    return { longBias: 'trim', shortBias: 'trim' };
+  }
+
+  if (sma200Pct !== null && sma200Pct >= FX_TREND_SMA200_PCT) {
+    if (z20 <= -FX_PULLBACK_Z_THRESHOLD) {
+      return { longBias: 'fav', shortBias: 'trim' };
+    }
+    if (stretchState === 'high') {
+      return { longBias: 'trim', shortBias: 'neut' };
+    }
+    return { longBias: 'neut', shortBias: 'neut' };
+  }
+
+  if (sma200Pct !== null && sma200Pct <= -FX_TREND_SMA200_PCT) {
+    if (z20 >= FX_PULLBACK_Z_THRESHOLD) {
+      return { longBias: 'trim', shortBias: 'fav' };
+    }
+    if (stretchState === 'low') {
+      return { longBias: 'neut', shortBias: 'trim' };
+    }
+    return { longBias: 'neut', shortBias: 'neut' };
+  }
+
+  if (stretchState === 'low') {
+    return { longBias: 'fav', shortBias: 'trim' };
+  }
+  if (stretchState === 'high') {
+    return { longBias: 'trim', shortBias: 'fav' };
+  }
+  return { longBias: 'neut', shortBias: 'neut' };
+}
+
+function classifyBiases(
+  z20: number,
+  stretchState: StretchState,
+  volState: VolState,
+  sma200Pct: number | null,
+  assetClass: AssetClass = 'Equity',
+): { longBias: DirectionBias; shortBias: DirectionBias } {
+  if (assetClass === 'FX') {
+    return classifyFxBiases(z20, stretchState, volState, sma200Pct);
+  }
+
   const longBias: DirectionBias =
     stretchState === 'high' || volState === 'spike'
       ? 'trim'
@@ -502,7 +553,10 @@ function classifyBiases(
  * Computes rolling z20 = ±1.25 stretch envelope and historical FAV signal markers
  * in a single fast pass over daily candles.
  */
-export function computeMarketHistory(candles: readonly Candle[]): MarketHistory {
+export function computeMarketHistory(
+  candles: readonly Candle[],
+  assetClass: AssetClass = 'Equity',
+): MarketHistory {
   if (candles.length < MIN_CONTEXT_CANDLES) {
     return { markers: [], stretchBands: [] };
   }
@@ -612,7 +666,13 @@ export function computeMarketHistory(candles: readonly Candle[]): MarketHistory 
         ? ((close - sma200Sum / SMA_REGIME_DAYS) / (sma200Sum / SMA_REGIME_DAYS)) * 100
         : null;
 
-    const { longBias, shortBias } = classifyBiases(stretchState, volState, sma200Pct);
+    const { longBias, shortBias } = classifyBiases(
+      z20,
+      stretchState,
+      volState,
+      sma200Pct,
+      assetClass,
+    );
     if (longBias === 'fav') {
       markers.push({ time, direction: 'long' });
     } else if (shortBias === 'fav') {

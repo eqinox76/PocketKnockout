@@ -33,6 +33,7 @@ import {
 } from '../data/candles';
 import { aggregateWeeklyFanPoints } from '../data/fan';
 import type {
+  AssetClass,
   BarrierHorizonKey,
   Candle,
   Direction,
@@ -96,6 +97,7 @@ function formatLimitEur(value: number): string {
 
 interface ChartProps {
   symbol: string;
+  assetClass: AssetClass;
   decimals: number;
   candles: readonly Candle[];
   fanPoints: readonly FanPoint[];
@@ -201,6 +203,7 @@ function toSeriesMarkers(markers: readonly MarketSignalMarker[]): SeriesMarker<T
 
 export function Chart({
   symbol,
+  assetClass,
   decimals,
   candles,
   fanPoints,
@@ -259,7 +262,10 @@ export function Chart({
   const weeklyCandles = useMemo(() => aggregateWeeklyCandles(candles), [candles]);
   const dailySma200 = useMemo(() => computeSmaSeries(candles, 200), [candles]);
   const weeklySma200 = useMemo(() => sampleWeeklyLinePoints(dailySma200), [dailySma200]);
-  const marketHistory = useMemo(() => computeMarketHistory(candles), [candles]);
+  const marketHistory = useMemo(
+    () => computeMarketHistory(candles, assetClass),
+    [candles, assetClass],
+  );
   const dailyStretchLow = useMemo<LinePoint[]>(
     () => marketHistory.stretchBands.map((p) => ({ time: p.time, value: p.low })),
     [marketHistory],

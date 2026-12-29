@@ -763,3 +763,174 @@ test('computeCurrentLeverage computes gearing from spot and barrier and handles 
   assert.equal(computeCurrentLeverage(0, 22000, 'long'), null);
   assert.equal(computeCurrentLeverage(24000, 0, 'long'), null);
 });
+
+function invertCandles(candles: readonly Candle[]): Candle[] {
+  return candles.map((c) => ({
+    time: c.time,
+    open: 1 / c.open,
+    high: 1 / c.low,
+    low: 1 / c.high,
+    close: 1 / c.close,
+  }));
+}
+
+function applySmoothRamp(
+  candles: Candle[],
+  days: number,
+  dailyLogMove: number,
+  wickAmp = 0.002,
+): Candle[] {
+  const copy = candles.map((c) => ({ ...c }));
+  let lastClose = copy[copy.length - days - 1].close;
+  for (let i = copy.length - days; i < copy.length; i += 1) {
+    const open = lastClose;
+    const close = open * Math.exp(dailyLogMove);
+    copy[i] = {
+      time: copy[i].time,
+      open,
+      high: Math.max(open, close) * Math.exp(wickAmp),
+      low: Math.min(open, close) * Math.exp(-wickAmp),
+      close,
+    };
+    lastClose = close;
+  }
+  return copy;
+}
+
+test('computeMarketContext and computeMarketHistory use symmetric trend-aligned rules for FX', () => {
+  // Downtrend with deep dip (z20 <= -1.25): suppress falling-knife LONG FAV and marker
+  const downDip = applySmoothRamp(makeRegimeCandles(280, -0.001, 0.006, 1.0), 15, -0.015);
+  const downDipCtx = computeMarketContext(downDip, 'FX')!;
+  assert.ok(downDipCtx.sma200Pct !== null && downDipCtx.sma200Pct <= -1);
+  assert.equal(downDipCtx.stretchState, 'low');
+  assert.notEqual(downDipCtx.volState, 'spike');
+  assert.equal(downDipCtx.longBias, 'neut');
+  assert.equal(downDipCtx.shortBias, 'trim');
+  const downDipHist = computeMarketHistory(downDip, 'FX');
+  const downDipLastMarker = downDipHist.markers[downDipHist.markers.length - 1];
+  assert.notEqual(downDipLastMarker?.time, downDip[downDip.length - 1].time);
+  // Equity default still emits LONG FAV on the same selloff
+  assert.equal(computeMarketContext(downDip, 'Equity')!.longBias, 'fav');
+
+  // Downtrend with pullback bounce (z20 >= +0.5, still < -1% below SMA200): SHORT FAV + marker
+  const downBounce = applySmoothRamp(makeRegimeCandles(280, -0.0012, 0.006, 1.0), 12, 0.005);
+  const downBounceCtx = computeMarketContext(downBounce, 'FX')!;
+  assert.ok(downBounceCtx.sma200Pct !== null && downBounceCtx.sma200Pct <= -1);
+  assert.ok(downBounceCtx.z20 >= 0.5);
+  assert.notEqual(downBounceCtx.volState, 'spike');
+  assert.equal(downBounceCtx.shortBias, 'fav');
+  assert.equal(downBounceCtx.longBias, 'trim');
+  const downBounceHist = computeMarketHistory(downBounce, 'FX');
+  const downBounceLast = downBounceHist.markers[downBounceHist.markers.length - 1];
+  assert.equal(downBounceLast?.time, downBounce[downBounce.length - 1].time);
+  assert.equal(downBounceLast?.direction, 'short');
+
+  // Pair-inversion symmetry: inverting the downtrend pullback becomes an uptrend pullback
+  const upDipInverted = invertCandles(downBounce);
+  const upDipInvertedCtx = computeMarketContext(upDipInverted, 'FX')!;
+  assert.ok(upDipInvertedCtx.sma200Pct !== null && upDipInvertedCtx.sma200Pct >= 1);
+  assert.equal(upDipInvertedCtx.longBias, downBounceCtx.shortBias);
+  assert.equal(upDipInvertedCtx.shortBias, downBounceCtx.longBias);
+
+  // Uptrend with extended rally (z20 >= +1.25): suppress counter-trend SHORT FAV and marker
+  const upRally = applySmoothRamp(makeRegimeCandles(280, 0.001, 0.006, 1.0), 15, 0.015);
+  const upRallyCtx = computeMarketContext(upRally, 'FX')!;
+  assert.ok(upRallyCtx.sma200Pct !== null && upRallyCtx.sma200Pct >= 1);
+  assert.equal(upRallyCtx.stretchState, 'high');
+  assert.notEqual(upRallyCtx.volState, 'spike');
+  assert.equal(upRallyCtx.longBias, 'trim');
+  assert.equal(upRallyCtx.shortBias, 'neut');
+  const upRallyHist = computeMarketHistory(upRally, 'FX');
+  assert.notEqual(
+    upRallyHist.markers[upRallyHist.markers.length - 1]?.time,
+    upRally[upRally.length - 1].time,
+  );
+
+  // Uptrend with pullback dip (z20 <= -0.5, still > +1% above SMA200): LONG FAV + marker
+  const upDip = applySmoothRamp(makeRegimeCandles(280, 0.0012, 0.006, 1.0), 12, -0.005);
+  const upDipCtx = computeMarketContext(upDip, 'FX')!;
+  assert.ok(upDipCtx.sma200Pct !== null && upDipCtx.sma200Pct >= 1);
+  assert.ok(upDipCtx.z20 <= -0.5);
+  assert.notEqual(upDipCtx.volState, 'spike');
+  assert.equal(upDipCtx.longBias, 'fav');
+  assert.equal(upDipCtx.shortBias, 'trim');
+  const upDipHist = computeMarketHistory(upDip, 'FX');
+  const upDipLast = upDipHist.markers[upDipHist.markers.length - 1];
+  assert.equal(upDipLast?.time, upDip[upDip.length - 1].time);
+  assert.equal(upDipLast?.direction, 'long');
+
+  // Range-bound (|sma200Pct| < 1%): symmetric mid -> neut / neut
+  const rangeMid = makeRegimeCandles(280, 0, 0.006, 1.0);
+  const rangeMidCtx = computeMarketContext(rangeMid, 'FX')!;
+  assert.ok(rangeMidCtx.sma200Pct !== null && Math.abs(rangeMidCtx.sma200Pct) < 1);
+  assert.equal(rangeMidCtx.stretchState, 'mid');
+  assert.equal(rangeMidCtx.longBias, 'neut');
+  assert.equal(rangeMidCtx.shortBias, 'neut');
+
+  // Insufficient SMA200 history (sma200Pct === null): symmetric mean-reversion
+  const shortLow = applySmoothRamp(makeRegimeCandles(100, 0, 0.006, 1.0), 15, -0.015);
+  const shortLowCtx = computeMarketContext(shortLow, 'FX')!;
+  assert.equal(shortLowCtx.sma200Pct, null);
+  assert.equal(shortLowCtx.stretchState, 'low');
+  assert.equal(shortLowCtx.longBias, 'fav');
+  assert.equal(shortLowCtx.shortBias, 'trim');
+
+  const shortHigh = applySmoothRamp(makeRegimeCandles(100, 0, 0.006, 1.0), 15, 0.015);
+  const shortHighCtx = computeMarketContext(shortHigh, 'FX')!;
+  assert.equal(shortHighCtx.sma200Pct, null);
+  assert.equal(shortHighCtx.stretchState, 'high');
+  assert.equal(shortHighCtx.longBias, 'trim');
+  assert.equal(shortHighCtx.shortBias, 'fav');
+
+  // Symmetric vol spike: trims both long and short
+  const spikeCandles = makeRegimeCandles(280, 0, 0.006, 1.0);
+  for (let i = spikeCandles.length - 20; i < spikeCandles.length; i += 1) {
+    const sign = i % 2 === 0 ? 1 : -1;
+    const prev = spikeCandles[i - 1].close;
+    const amp = i >= spikeCandles.length - 5 ? 0.035 : 0.018;
+    const close = prev * Math.exp(sign * amp);
+    spikeCandles[i] = {
+      time: spikeCandles[i].time,
+      open: prev,
+      high: Math.max(prev, close) * 1.005,
+      low: Math.min(prev, close) * 0.995,
+      close,
+    };
+  }
+  const spikeFxCtx = computeMarketContext(spikeCandles, 'FX')!;
+  assert.equal(spikeFxCtx.volState, 'spike');
+  assert.equal(spikeFxCtx.longBias, 'trim');
+  assert.equal(spikeFxCtx.shortBias, 'trim');
+
+  // Symmetric vol easing: FX does NOT force shortBias to 'trim' like equities do
+  const easingDown = makeRegimeCandles(280, -0.0012, 0.006, 1.0);
+  for (let i = easingDown.length - 21; i < easingDown.length - 5; i += 1) {
+    const sign = i % 2 === 0 ? 1 : -1;
+    const prev = easingDown[i - 1].close;
+    const close = prev * Math.exp(sign * 0.025);
+    easingDown[i] = {
+      time: easingDown[i].time,
+      open: prev,
+      high: Math.max(prev, close) * 1.004,
+      low: Math.min(prev, close) * 0.996,
+      close,
+    };
+  }
+  for (let i = easingDown.length - 5; i < easingDown.length; i += 1) {
+    const prev = easingDown[i - 1].close;
+    const close = prev * Math.exp(0.012);
+    easingDown[i] = {
+      time: easingDown[i].time,
+      open: prev,
+      high: close * 1.001,
+      low: prev * 0.999,
+      close,
+    };
+  }
+  const easingFxCtx = computeMarketContext(easingDown, 'FX')!;
+  assert.equal(easingFxCtx.volState, 'easing');
+  assert.ok(easingFxCtx.sma200Pct !== null && easingFxCtx.sma200Pct <= -1);
+  assert.ok(easingFxCtx.z20 >= 0.5);
+  assert.equal(easingFxCtx.shortBias, 'fav');
+  assert.equal(computeMarketContext(easingDown, 'Equity')!.shortBias, 'trim');
+});

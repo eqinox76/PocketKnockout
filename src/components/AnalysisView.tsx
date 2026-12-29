@@ -286,7 +286,10 @@ export function AnalysisView({
 
   const candles = cachedEod?.candles ?? [];
   const stats = useMemo(() => getSpotStats(candles), [candles]);
-  const marketCtx = useMemo(() => computeMarketContext(candles), [candles]);
+  const marketCtx = useMemo(
+    () => computeMarketContext(candles, symbolDef.assetClass),
+    [candles, symbolDef.assetClass],
+  );
 
   const solvedBarriers = useMemo<SolvedBarrier[]>(() => {
     if (!stats || !marketCtx) return [];
@@ -862,6 +865,7 @@ export function AnalysisView({
           <>
             <Chart
               symbol={symbolDef.symbol}
+              assetClass={symbolDef.assetClass}
               decimals={symbolDef.decimals}
               candles={candles}
               fanPoints={fan?.points ?? []}
