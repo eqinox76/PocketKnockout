@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { computeMarketHistory } from '../data/barrierSolver';
-import { sliceTrailingCloseSeries } from '../data/candles';
+import { sliceTrailingCandles } from '../data/candles';
 import { fetchFiveYearEod } from '../data/eod';
 import { shouldUpdateEod } from '../data/eodLogic';
 import {
@@ -11,7 +11,7 @@ import {
   TOP_EQUITIES_BY_REGION,
 } from '../data/symbols';
 import type { CachedEod, SymbolDef, TrackerRegion } from '../types';
-import { SimpleLineChart } from './SimpleLineChart';
+import { TrackerChart } from './TrackerChart';
 
 interface EquityTrackerViewProps {
   region: TrackerRegion;
@@ -146,8 +146,8 @@ export function EquityTrackerView({
       {
         eod: CachedEod;
         stats: ReturnType<typeof getSpotStats>;
-        points: ReturnType<typeof sliceTrailingCloseSeries>['points'];
-        markers: ReturnType<typeof sliceTrailingCloseSeries>['markers'];
+        candles: ReturnType<typeof sliceTrailingCandles>['candles'];
+        markers: ReturnType<typeof sliceTrailingCandles>['markers'];
       }
     >
   >(new Map());
@@ -158,8 +158,8 @@ export function EquityTrackerView({
       string,
       {
         stats: ReturnType<typeof getSpotStats>;
-        points: ReturnType<typeof sliceTrailingCloseSeries>['points'];
-        markers: ReturnType<typeof sliceTrailingCloseSeries>['markers'];
+        candles: ReturnType<typeof sliceTrailingCandles>['candles'];
+        markers: ReturnType<typeof sliceTrailingCandles>['markers'];
       }
     > = {};
 
@@ -172,11 +172,11 @@ export function EquityTrackerView({
         continue;
       }
       const history = computeMarketHistory(eod.candles, 'Equity');
-      const sliced = sliceTrailingCloseSeries(eod.candles, history.markers);
+      const sliced = sliceTrailingCandles(eod.candles, history.markers);
       const entry = {
         eod,
         stats: getSpotStats(eod.candles),
-        points: sliced.points,
+        candles: sliced.candles,
         markers: sliced.markers,
       };
       cache.set(item.symbol, entry);
@@ -187,8 +187,8 @@ export function EquityTrackerView({
   }, [items, eodBySymbol]);
 
   const subtitle = batchProgress
-    ? `3M close · Updating ${batchProgress.done}/${batchProgress.total}…`
-    : '3M close · EOD signals';
+    ? `3M · Updating ${batchProgress.done}/${batchProgress.total}…`
+    : '3M · EOD signals';
 
   return (
     <div class="view">
@@ -208,7 +208,7 @@ export function EquityTrackerView({
         {items.map((item, index) => {
           const derived = seriesBySymbol[item.symbol];
           const stats = derived?.stats ?? null;
-          const points = derived?.points ?? [];
+          const candles = derived?.candles ?? [];
           const markers = derived?.markers ?? [];
           const isLoading = Boolean(loadingBySymbol[item.symbol]);
           const error = errorBySymbol[item.symbol] ?? null;
@@ -250,11 +250,11 @@ export function EquityTrackerView({
                   )}
                 </div>
 
-                {points.length > 0 ? (
+                {candles.length > 0 ? (
                   <div class="tracker-chart-area">
-                    <SimpleLineChart
+                    <TrackerChart
                       decimals={item.decimals}
-                      points={points}
+                      candles={candles}
                       markers={markers}
                     />
                   </div>
@@ -263,7 +263,7 @@ export function EquityTrackerView({
                 ) : null}
               </button>
 
-              {points.length === 0 && !isLoading && error && (
+              {candles.length === 0 && !isLoading && error && (
                 <div class="tracker-card-error">
                   <span class="tracker-error-text">{error}</span>
                   <button

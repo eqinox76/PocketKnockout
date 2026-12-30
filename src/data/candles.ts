@@ -331,16 +331,16 @@ export function findWeeklyCandleTime(
 export const TRACKER_WINDOW_TRADING_DAYS = 63;
 
 /**
- * Slices the trailing tradingDays close prices and filters markers to that window.
+ * Slices the trailing tradingDays OHLC candles and filters markers to that window.
  * Compute markers on the full candle history first so 200d SMA / 1Y vol rank stay exact.
  */
-export function sliceTrailingCloseSeries(
+export function sliceTrailingCandles(
   candles: readonly Candle[],
   markers: readonly MarketSignalMarker[],
   tradingDays = TRACKER_WINDOW_TRADING_DAYS,
-): { points: LinePoint[]; markers: MarketSignalMarker[] } {
+): { candles: Candle[]; markers: MarketSignalMarker[] } {
   if (candles.length === 0 || tradingDays <= 0) {
-    return { points: [], markers: [] };
+    return { candles: [], markers: [] };
   }
 
   const slice = candles.slice(-tradingDays);
@@ -348,7 +348,7 @@ export function sliceTrailingCloseSeries(
   const endTime = slice[slice.length - 1].time;
 
   return {
-    points: slice.map((c) => ({ time: c.time, value: c.close })),
+    candles: slice,
     markers: markers.filter((m) => m.time >= startTime && m.time <= endTime),
   };
 }

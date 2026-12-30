@@ -1,22 +1,21 @@
 import { useEffect, useRef } from 'preact/hooks';
 import {
+  CandlestickSeries,
   ColorType,
   createChart,
   createSeriesMarkers,
   CrosshairMode,
-  LineSeries,
   type IChartApi,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type SeriesMarker,
   type Time,
 } from 'lightweight-charts';
-import type { LinePoint } from '../data/candles';
-import type { MarketSignalMarker } from '../types';
+import type { Candle, MarketSignalMarker } from '../types';
 
-interface SimpleLineChartProps {
+interface TrackerChartProps {
   decimals: number;
-  points: readonly LinePoint[];
+  candles: readonly Candle[];
   markers: readonly MarketSignalMarker[];
 }
 
@@ -40,10 +39,10 @@ function toSeriesMarkers(markers: readonly MarketSignalMarker[]): SeriesMarker<T
   );
 }
 
-export function SimpleLineChart({ decimals, points, markers }: SimpleLineChartProps) {
+export function TrackerChart({ decimals, candles, markers }: TrackerChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const seriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
   useEffect(() => {
@@ -63,6 +62,7 @@ export function SimpleLineChart({ decimals, points, markers }: SimpleLineChartPr
       },
       rightPriceScale: {
         borderColor: '#21262d',
+        scaleMargins: { top: 0.18, bottom: 0.18 },
       },
       timeScale: {
         borderColor: '#21262d',
@@ -77,23 +77,23 @@ export function SimpleLineChart({ decimals, points, markers }: SimpleLineChartPr
       autoSize: true,
     });
 
-    const lineSeries = chart.addSeries(LineSeries, {
-      color: '#e6edf3',
-      lineWidth: 2,
+    const series = chart.addSeries(CandlestickSeries, {
+      upColor: '#2ea043',
+      downColor: '#f85149',
+      borderVisible: false,
+      wickUpColor: '#2ea043',
+      wickDownColor: '#f85149',
       priceFormat: {
         type: 'price',
         precision: decimals,
         minMove,
       },
-      priceLineVisible: false,
-      lastValueVisible: true,
-      crosshairMarkerVisible: false,
     });
 
-    const markersPlugin = createSeriesMarkers(lineSeries, []);
+    const markersPlugin = createSeriesMarkers(series, [], { autoScale: false });
 
     chartRef.current = chart;
-    seriesRef.current = lineSeries;
+    seriesRef.current = series;
     markersPluginRef.current = markersPlugin;
 
     return () => {
@@ -111,12 +111,12 @@ export function SimpleLineChart({ decimals, points, markers }: SimpleLineChartPr
     const markersPlugin = markersPluginRef.current;
     if (!chart || !series || !markersPlugin) return;
 
-    series.setData([...points]);
+    series.setData([...candles]);
     markersPlugin.setMarkers(toSeriesMarkers(markers));
-    if (points.length > 0) {
+    if (candles.length > 0) {
       chart.timeScale().fitContent();
     }
-  }, [decimals, points, markers]);
+  }, [decimals, candles, markers]);
 
-  return <div ref={containerRef} class="simple-chart-container" />;
+  return <div ref={containerRef} class="tracker-chart-container" />;
 }

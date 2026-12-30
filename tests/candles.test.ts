@@ -12,7 +12,7 @@ import {
   nextResolutionForSpan,
   sampleWeeklyLinePoints,
   sampleWeeklyMarkers,
-  sliceTrailingCloseSeries,
+  sliceTrailingCandles,
   TRACKER_WINDOW_TRADING_DAYS,
   zoomLogicalRange,
 } from '../src/data/candles.ts';
@@ -235,9 +235,9 @@ test('findDailyCandleTime and findWeeklyCandleTime map buy dates accurately', ()
   assert.equal(findWeeklyCandleTime(weekly, '2026-12-23'), '2026-12-15');
 });
 
-test('sliceTrailingCloseSeries slices trailing 63 trading days and filters markers to window', () => {
+test('sliceTrailingCandles slices trailing 63 trading days preserving OHLC and filters markers to window', () => {
   assert.equal(TRACKER_WINDOW_TRADING_DAYS, 63);
-  assert.deepEqual(sliceTrailingCloseSeries([], []), { points: [], markers: [] });
+  assert.deepEqual(sliceTrailingCandles([], []), { candles: [], markers: [] });
 
   const candles: Candle[] = Array.from({ length: 80 }, (_, idx) => {
     const dt = new Date(Date.UTC(2026, 0, 1 + idx));
@@ -265,25 +265,23 @@ test('sliceTrailingCloseSeries slices trailing 63 trading days and filters marke
     { time: afterWindow, direction: 'long' },
   ];
 
-  const sliced = sliceTrailingCloseSeries(candles, markers);
-  assert.equal(sliced.points.length, 63);
-  assert.equal(sliced.points[0].time, startInWindow);
-  assert.equal(sliced.points[0].value, candles[17].close);
-  assert.equal(sliced.points[62].time, endWindow);
-  assert.equal(sliced.points[62].value, candles[79].close);
+  const sliced = sliceTrailingCandles(candles, markers);
+  assert.equal(sliced.candles.length, 63);
+  assert.deepEqual(sliced.candles[0], candles[17]);
+  assert.deepEqual(sliced.candles[62], candles[79]);
   assert.deepEqual(sliced.markers, [
     { time: startInWindow, direction: 'short' },
     { time: midWindow, direction: 'long' },
     { time: endWindow, direction: 'short' },
   ]);
 
-  const shortSlice = sliceTrailingCloseSeries(candles.slice(-10), markers);
-  assert.equal(shortSlice.points.length, 10);
-  assert.equal(shortSlice.points[0].time, candles[70].time);
+  const shortSlice = sliceTrailingCandles(candles.slice(-10), markers);
+  assert.equal(shortSlice.candles.length, 10);
+  assert.deepEqual(shortSlice.candles[0], candles[70]);
   assert.deepEqual(shortSlice.markers, [{ time: endWindow, direction: 'short' }]);
 
-  assert.deepEqual(sliceTrailingCloseSeries(candles, markers, 0), {
-    points: [],
+  assert.deepEqual(sliceTrailingCandles(candles, markers, 0), {
+    candles: [],
     markers: [],
   });
 });
