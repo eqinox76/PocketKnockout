@@ -1,4 +1,4 @@
-import type { Candle, SymbolDef } from '../types';
+import type { Candle, SymbolDef, TrackerRegion } from '../types';
 
 export const SYMBOLS: readonly SymbolDef[] = [
   {
@@ -105,6 +105,195 @@ export const SYMBOLS: readonly SymbolDef[] = [
 export const SYMBOL_BY_ID: ReadonlyMap<string, SymbolDef> = new Map(
   SYMBOLS.map((item) => [item.symbol, item]),
 );
+
+export function hasIssuers(symbolDef: SymbolDef): boolean {
+  const { hsbc, sg, ubs, vontobel } = symbolDef.issuers;
+  return hsbc !== undefined || sg !== undefined || ubs !== undefined || vontobel !== undefined;
+}
+
+export const TOP_EQUITIES_BY_REGION: Readonly<Record<TrackerRegion, readonly SymbolDef[]>> = {
+  world: [
+    SYMBOL_BY_ID.get('NVDA')!,
+    {
+      symbol: 'AAPL',
+      name: 'Apple',
+      assetClass: 'Equity',
+      yahooSymbol: 'AAPL',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'MSFT',
+      name: 'Microsoft',
+      assetClass: 'Equity',
+      yahooSymbol: 'MSFT',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'GOOGL',
+      name: 'Alphabet',
+      assetClass: 'Equity',
+      yahooSymbol: 'GOOGL',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'AMZN',
+      name: 'Amazon',
+      assetClass: 'Equity',
+      yahooSymbol: 'AMZN',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'META',
+      name: 'Meta',
+      assetClass: 'Equity',
+      yahooSymbol: 'META',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'AVGO',
+      name: 'Broadcom',
+      assetClass: 'Equity',
+      yahooSymbol: 'AVGO',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'TSM',
+      name: 'TSMC',
+      assetClass: 'Equity',
+      yahooSymbol: 'TSM',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'TSLA',
+      name: 'Tesla',
+      assetClass: 'Equity',
+      yahooSymbol: 'TSLA',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'BRK-B',
+      name: 'Berkshire Hathaway',
+      assetClass: 'Equity',
+      yahooSymbol: 'BRK-B',
+      exchangeTz: 'America/New_York',
+      decimals: 2,
+      issuers: {},
+    },
+  ],
+  europe: [
+    {
+      symbol: 'ASML.AS',
+      name: 'ASML',
+      assetClass: 'Equity',
+      yahooSymbol: 'ASML.AS',
+      exchangeTz: 'Europe/Amsterdam',
+      decimals: 2,
+      issuers: {},
+    },
+    SYMBOL_BY_ID.get('SAP')!,
+    {
+      symbol: 'MC.PA',
+      name: 'LVMH',
+      assetClass: 'Equity',
+      yahooSymbol: 'MC.PA',
+      exchangeTz: 'Europe/Paris',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'NOVO-B.CO',
+      name: 'Novo Nordisk',
+      assetClass: 'Equity',
+      yahooSymbol: 'NOVO-B.CO',
+      exchangeTz: 'Europe/Copenhagen',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'NESN.SW',
+      name: 'Nestlé',
+      assetClass: 'Equity',
+      yahooSymbol: 'NESN.SW',
+      exchangeTz: 'Europe/Zurich',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'ROG.SW',
+      name: 'Roche',
+      assetClass: 'Equity',
+      yahooSymbol: 'ROG.SW',
+      exchangeTz: 'Europe/Zurich',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'NOVN.SW',
+      name: 'Novartis',
+      assetClass: 'Equity',
+      yahooSymbol: 'NOVN.SW',
+      exchangeTz: 'Europe/Zurich',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'AZN.L',
+      name: 'AstraZeneca',
+      assetClass: 'Equity',
+      yahooSymbol: 'AZN.L',
+      exchangeTz: 'Europe/London',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'RMS.PA',
+      name: 'Hermès',
+      assetClass: 'Equity',
+      yahooSymbol: 'RMS.PA',
+      exchangeTz: 'Europe/Paris',
+      decimals: 2,
+      issuers: {},
+    },
+    {
+      symbol: 'OR.PA',
+      name: "L'Oréal",
+      assetClass: 'Equity',
+      yahooSymbol: 'OR.PA',
+      exchangeTz: 'Europe/Paris',
+      decimals: 2,
+      issuers: {},
+    },
+  ],
+};
+
+const allSymbolsMap = new Map<string, SymbolDef>(SYMBOL_BY_ID);
+for (const region of ['world', 'europe'] as const) {
+  for (const item of TOP_EQUITIES_BY_REGION[region]) {
+    if (!allSymbolsMap.has(item.symbol)) {
+      allSymbolsMap.set(item.symbol, item);
+    }
+  }
+}
+
+export const ALL_SYMBOL_BY_ID: ReadonlyMap<string, SymbolDef> = allSymbolsMap;
+
+export const ALL_SYMBOL_IDS: readonly string[] = Array.from(ALL_SYMBOL_BY_ID.keys());
 
 export function sortUnderlyingsByPosition(
   symbols: readonly SymbolDef[],

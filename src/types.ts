@@ -1,5 +1,7 @@
 export type AssetClass = 'Index' | 'Equity' | 'FX';
 
+export type TrackerRegion = 'world' | 'europe';
+
 export type Direction = 'long' | 'short';
 
 export interface Candle {

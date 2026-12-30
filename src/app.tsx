@@ -1,26 +1,49 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { AnalysisView } from './components/AnalysisView';
+import { EquityTrackerView } from './components/EquityTrackerView';
 import { HomeView } from './components/HomeView';
-import { SYMBOL_BY_ID, SYMBOLS } from './data/symbols';
+import { ALL_SYMBOL_BY_ID, ALL_SYMBOL_IDS } from './data/symbols';
 import { loadAllCachedEod, saveCachedEod } from './storage';
-import type { CachedEod } from './types';
+import type { CachedEod, TrackerRegion } from './types';
 
-interface HistoryState {
-  symbol?: string;
+type Route =
+  | { view: 'home' }
+  | { view: 'tracker'; region: TrackerRegion }
+  | { view: 'analysis'; symbol: string; fromTracker?: TrackerRegion };
+
+function parseHistoryRoute(state: unknown): Route {
+  if (!state || typeof state !== 'object') return { view: 'home' };
+  const s = state as Partial<{
+    view: string;
+    region: string;
+    symbol: string;
+    fromTracker: string;
+  }>;
+
+  if (s.view === 'tracker' && (s.region === 'world' || s.region === 'europe')) {
+    return { view: 'tracker', region: s.region };
+  }
+
+  if (s.view === 'analysis' && typeof s.symbol === 'string' && ALL_SYMBOL_BY_ID.has(s.symbol)) {
+    const fromTracker =
+      s.fromTracker === 'world' || s.fromTracker === 'europe' ? s.fromTracker : undefined;
+    return fromTracker
+      ? { view: 'analysis', symbol: s.symbol, fromTracker }
+      : { view: 'analysis', symbol: s.symbol };
+  }
+
+  return { view: 'home' };
 }
 
 export function App() {
   const [eodBySymbol, setEodBySymbol] = useState<Record<string, CachedEod>>(() =>
-    loadAllCachedEod(SYMBOLS.map((s) => s.symbol)),
+    loadAllCachedEod(ALL_SYMBOL_IDS),
   );
-  const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
+  const [route, setRoute] = useState<Route>({ view: 'home' });
 
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
-      const symbol = (event.state as HistoryState | null)?.symbol;
-      setSelectedSymbol(
-        typeof symbol === 'string' && SYMBOL_BY_ID.has(symbol) ? symbol : null,
-      );
+      setRoute(parseHistoryRoute(event.state));
     };
 
     window.addEventListener('popstate', onPopState);
@@ -32,23 +55,38 @@ export function App() {
     setEodBySymbol((prev) => ({ ...prev, [symbol]: data }));
   }, []);
 
+  function navigateTo(next: Route) {
+    setRoute(next);
+    window.history.pushState(next, '');
+  }
+
   function openUnderlying(symbol: string) {
-    if (!SYMBOL_BY_ID.has(symbol)) return;
-    setSelectedSymbol(symbol);
-    window.history.pushState({ symbol } satisfies HistoryState, '');
+    if (!ALL_SYMBOL_BY_ID.has(symbol)) return;
+    navigateTo({ view: 'analysis', symbol });
+  }
+
+  function openTracker(region: TrackerRegion) {
+    navigateTo({ view: 'tracker', region });
+  }
+
+  function openTrackerSymbol(symbol: string, region: TrackerRegion) {
+    if (!ALL_SYMBOL_BY_ID.has(symbol)) return;
+    navigateTo({ view: 'analysis', symbol, fromTracker: region });
   }
 
   function goBack() {
-    if ((window.history.state as HistoryState | null)?.symbol) {
+    const current = parseHistoryRoute(window.history.state);
+    if (current.view !== 'home') {
       window.history.back();
+    } else if (route.view === 'analysis' && route.fromTracker) {
+      setRoute({ view: 'tracker', region: route.fromTracker });
     } else {
-      setSelectedSymbol(null);
+      setRoute({ view: 'home' });
     }
   }
 
-  const selectedSymbolDef = selectedSymbol
-    ? SYMBOL_BY_ID.get(selectedSymbol) ?? null
-    : null;
+  const selectedSymbolDef =
+    route.view === 'analysis' ? ALL_SYMBOL_BY_ID.get(route.symbol) ?? null : null;
 
   return (
     <div class="app-shell">
@@ -60,10 +98,20 @@ export function App() {
           onEodLoaded={handleEodLoaded}
           onBack={goBack}
         />
+      ) : route.view === 'tracker' ? (
+        <EquityTrackerView
+          key={route.region}
+          region={route.region}
+          eodBySymbol={eodBySymbol}
+          onEodLoaded={handleEodLoaded}
+          onSelectSymbol={(symbol) => openTrackerSymbol(symbol, route.region)}
+          onBack={goBack}
+        />
       ) : (
         <HomeView
           eodBySymbol={eodBySymbol}
           onSelect={openUnderlying}
+          onOpenTracker={openTracker}
         />
       )}
     </div>

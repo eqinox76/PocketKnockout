@@ -1363,3 +1363,139 @@ button {
     font-size: 14px;
   }
 }
+
+.tracker-nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px 2px;
+  flex-shrink: 0;
+}
+
+.tracker-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  text-align: left;
+}
+
+.tracker-nav-btn:active {
+  background: #1c222b;
+}
+
+.tracker-nav-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.tracker-nav-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.tracker-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tracker-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.tracker-card-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+
+.tracker-card-btn:active {
+  background: #1c222b;
+}
+
+.tracker-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 8px;
+}
+
+.tracker-rank {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.tracker-chart-area {
+  width: 100%;
+  height: 150px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.simple-chart-container {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.tracker-chart-empty {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tracker-card-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.tracker-error-text {
+  font-size: 12px;
+  color: var(--short);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.analysis-chart-pane--expanded {
+  flex: 1 1 auto;
+}
+
+.analysis-ko-pane--compact {
+  flex: 0 0 auto;
+  max-height: 48%;
+}
+
+@media (min-width: 768px) {
+  .tracker-chart-area {
+    height: 170px;
+  }
+}

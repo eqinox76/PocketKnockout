@@ -20,7 +20,7 @@ import {
   fetchKnockoutByIsin,
   fetchKnockoutsForTargets,
 } from '../data/knockouts';
-import { formatPrice, formatSignedPct, getSpotStats } from '../data/symbols';
+import { formatPrice, formatSignedPct, getSpotStats, hasIssuers } from '../data/symbols';
 import {
   isValidIsoDate,
   loadCachedFan,
@@ -205,6 +205,7 @@ export function AnalysisView({
   onEodLoaded,
   onBack,
 }: AnalysisViewProps) {
+  const supportsKo = hasIssuers(symbolDef);
   const [isLoading, setIsLoading] = useState(() =>
     shouldUpdateEod(cachedEod, new Date(), symbolDef.exchangeTz),
   );
@@ -340,7 +341,7 @@ export function AnalysisView({
   }, [symbolDef.symbol, fanResult]);
 
   useEffect(() => {
-    if (!stats || solvedBarriers.length === 0 || !barrierParamsKey) {
+    if (!supportsKo || !stats || solvedBarriers.length === 0 || !barrierParamsKey) {
       setKoLoading(false);
       setKoError(null);
       return;
@@ -379,10 +380,10 @@ export function AnalysisView({
     return () => {
       cancelled = true;
     };
-  }, [symbolDef.symbol, stats?.asOf, barrierParamsKey, koRetryToken]);
+  }, [supportsKo, symbolDef.symbol, stats?.asOf, barrierParamsKey, koRetryToken]);
 
   useEffect(() => {
-    if (!stats?.asOf || positions.length === 0) return;
+    if (!supportsKo || !stats?.asOf || positions.length === 0) return;
 
     const asOf = stats.asOf;
     const uniqueIsins = Array.from(new Set(positions.map((p) => p.isin)));
@@ -860,7 +861,7 @@ export function AnalysisView({
         </div>
       )}
 
-      <section class="analysis-chart-pane">
+      <section class={`analysis-chart-pane ${supportsKo ? '' : 'analysis-chart-pane--expanded'}`}>
         {candles.length > 0 ? (
           <>
             <Chart
@@ -936,9 +937,10 @@ export function AnalysisView({
         )}
       </section>
 
-      <section class="analysis-ko-pane">
-        <div class="analysis-lower-scroll">
-          {stats ? (
+      {(supportsKo || marketCtx) && (
+        <section class={`analysis-ko-pane ${supportsKo ? '' : 'analysis-ko-pane--compact'}`}>
+          <div class="analysis-lower-scroll">
+            {stats ? (
             <>
               {marketCtx && (
                 <div class="gate-wrap">
@@ -1081,7 +1083,7 @@ export function AnalysisView({
                 </div>
               )}
 
-              {(statusText || statusError) && (
+              {supportsKo && (statusText || statusError) && (
                 <div class="ko-status-bar">
                   {statusText ? (
                     <span class="ko-status-text">{statusText}</span>
@@ -1097,26 +1099,28 @@ export function AnalysisView({
                 </div>
               )}
 
-              <div class="ko-columns">
-                <div class="ko-column">
-                  <div class="ko-col-header ko-col-header--short">
-                    <span>SHORT</span>
-                    {renderColumnHeaderBadge('short')}
+              {supportsKo && (
+                <div class="ko-columns">
+                  <div class="ko-column">
+                    <div class="ko-col-header ko-col-header--short">
+                      <span>SHORT</span>
+                      {renderColumnHeaderBadge('short')}
+                    </div>
+                    <div class="ko-list">
+                      {renderBarrierColumnSection('short', stats.spot)}
+                    </div>
                   </div>
-                  <div class="ko-list">
-                    {renderBarrierColumnSection('short', stats.spot)}
+                  <div class="ko-column">
+                    <div class="ko-col-header ko-col-header--long">
+                      <span>LONG</span>
+                      {renderColumnHeaderBadge('long')}
+                    </div>
+                    <div class="ko-list">
+                      {renderBarrierColumnSection('long', stats.spot)}
+                    </div>
                   </div>
                 </div>
-                <div class="ko-column">
-                  <div class="ko-col-header ko-col-header--long">
-                    <span>LONG</span>
-                    {renderColumnHeaderBadge('long')}
-                  </div>
-                  <div class="ko-list">
-                    {renderBarrierColumnSection('long', stats.spot)}
-                  </div>
-                </div>
-              </div>
+              )}
             </>
           ) : (
             <div class="ko-empty">
@@ -1124,7 +1128,8 @@ export function AnalysisView({
             </div>
           )}
 
-          <div class="positions-section">
+          {supportsKo && (
+            <div class="positions-section">
             <div class="positions-header">
               <span class="positions-title num">
                 {positions.length > 0 ? `POSITIONS · ${positions.length}` : 'POSITIONS'}
@@ -1434,6 +1439,7 @@ export function AnalysisView({
               )}
             </div>
           </div>
+          )}
         </div>
 
         {toastMessage && (
@@ -1442,6 +1448,7 @@ export function AnalysisView({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }

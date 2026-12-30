@@ -7,14 +7,15 @@ import {
   SYMBOLS,
 } from '../data/symbols';
 import { loadPositionValuesBySymbol } from '../storage';
-import type { CachedEod, SymbolDef } from '../types';
+import type { CachedEod, SymbolDef, TrackerRegion } from '../types';
 
 interface HomeViewProps {
   eodBySymbol: Readonly<Record<string, CachedEod>>;
   onSelect: (symbol: string) => void;
+  onOpenTracker: (region: TrackerRegion) => void;
 }
 
-export function HomeView({ eodBySymbol, onSelect }: HomeViewProps) {
+export function HomeView({ eodBySymbol, onSelect, onOpenTracker }: HomeViewProps) {
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
@@ -38,6 +39,25 @@ export function HomeView({ eodBySymbol, onSelect }: HomeViewProps) {
       <header class="top-bar">
         <span class="app-title">PocketKnockout</span>
       </header>
+
+      <div class="tracker-nav">
+        <button
+          type="button"
+          class="tracker-nav-btn"
+          onClick={() => onOpenTracker('world')}
+        >
+          <span class="tracker-nav-title">World</span>
+          <span class="tracker-nav-sub">Top 10</span>
+        </button>
+        <button
+          type="button"
+          class="tracker-nav-btn"
+          onClick={() => onOpenTracker('europe')}
+        >
+          <span class="tracker-nav-title">Europe</span>
+          <span class="tracker-nav-sub">Top 10</span>
+        </button>
+      </div>
 
       <div class="search-bar">
         <div class="search-input-wrap">

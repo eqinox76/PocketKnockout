@@ -1,4 +1,4 @@
-import type { Candle } from '../types';
+import type { Candle, MarketSignalMarker } from '../types';
 
 export type CandleResolution = '1d' | '1w';
 
@@ -326,4 +326,29 @@ export function findWeeklyCandleTime(
   }
 
   return findDailyCandleTime(weeklyCandles, buyDate);
+}
+
+export const TRACKER_WINDOW_TRADING_DAYS = 63;
+
+/**
+ * Slices the trailing tradingDays close prices and filters markers to that window.
+ * Compute markers on the full candle history first so 200d SMA / 1Y vol rank stay exact.
+ */
+export function sliceTrailingCloseSeries(
+  candles: readonly Candle[],
+  markers: readonly MarketSignalMarker[],
+  tradingDays = TRACKER_WINDOW_TRADING_DAYS,
+): { points: LinePoint[]; markers: MarketSignalMarker[] } {
+  if (candles.length === 0 || tradingDays <= 0) {
+    return { points: [], markers: [] };
+  }
+
+  const slice = candles.slice(-tradingDays);
+  const startTime = slice[0].time;
+  const endTime = slice[slice.length - 1].time;
+
+  return {
+    points: slice.map((c) => ({ time: c.time, value: c.close })),
+    markers: markers.filter((m) => m.time >= startTime && m.time <= endTime),
+  };
 }
