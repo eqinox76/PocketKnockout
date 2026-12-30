@@ -205,79 +205,88 @@ export function EquityTrackerView({
       </header>
 
       <div class="tracker-list">
-        {items.map((item, index) => {
-          const derived = seriesBySymbol[item.symbol];
-          const stats = derived?.stats ?? null;
-          const candles = derived?.candles ?? [];
-          const markers = derived?.markers ?? [];
-          const isLoading = Boolean(loadingBySymbol[item.symbol]);
-          const error = errorBySymbol[item.symbol] ?? null;
-          const supportsKo = hasIssuers(item);
+        <div class="tracker-grid">
+          {items.map((item, index) => {
+            const derived = seriesBySymbol[item.symbol];
+            const stats = derived?.stats ?? null;
+            const candles = derived?.candles ?? [];
+            const markers = derived?.markers ?? [];
+            const isLoading = Boolean(loadingBySymbol[item.symbol]);
+            const error = errorBySymbol[item.symbol] ?? null;
+            const supportsKo = hasIssuers(item);
 
-          return (
-            <div key={item.symbol} class="tracker-card">
-              <button
-                type="button"
-                class="tracker-card-btn"
-                onClick={() => onSelectSymbol(item.symbol)}
-              >
-                <div class="tracker-card-header">
-                  <div class="underlying-meta">
-                    <div class="underlying-primary">
-                      <span class="tracker-rank num">#{index + 1}</span>
-                      <span class="underlying-symbol">{item.symbol}</span>
-                      {supportsKo && <span class="asset-pill">KO</span>}
+            return (
+              <div key={item.symbol} class="tracker-card">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  class="tracker-card-btn"
+                  onClick={() => onSelectSymbol(item.symbol)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectSymbol(item.symbol);
+                    }
+                  }}
+                >
+                  <div class="tracker-card-header">
+                    <div class="underlying-meta">
+                      <div class="underlying-primary">
+                        <span class="tracker-rank num">#{index + 1}</span>
+                        <span class="underlying-symbol">{item.symbol}</span>
+                        {supportsKo && <span class="asset-pill">KO</span>}
+                      </div>
+                      <span class="underlying-name">{item.name}</span>
                     </div>
-                    <span class="underlying-name">{item.name}</span>
+                    {stats ? (
+                      <div class="underlying-quote num">
+                        <span class="underlying-price">
+                          {formatPrice(stats.spot, item.decimals)}
+                        </span>
+                        <span
+                          class={`underlying-change ${
+                            stats.changePct >= 0 ? 'pct-long' : 'pct-short'
+                          }`}
+                        >
+                          {formatSignedPct(stats.changePct)}
+                        </span>
+                      </div>
+                    ) : (
+                      <div class="underlying-quote underlying-quote--empty num">
+                        <span class="underlying-price">—</span>
+                      </div>
+                    )}
                   </div>
-                  {stats ? (
-                    <div class="underlying-quote num">
-                      <span class="underlying-price">
-                        {formatPrice(stats.spot, item.decimals)}
-                      </span>
-                      <span
-                        class={`underlying-change ${
-                          stats.changePct >= 0 ? 'pct-long' : 'pct-short'
-                        }`}
-                      >
-                        {formatSignedPct(stats.changePct)}
-                      </span>
+
+                  {candles.length > 0 ? (
+                    <div class="tracker-chart-area">
+                      <TrackerChart
+                        decimals={item.decimals}
+                        candles={candles}
+                        markers={markers}
+                      />
                     </div>
-                  ) : (
-                    <div class="underlying-quote underlying-quote--empty num">
-                      <span class="underlying-price">—</span>
-                    </div>
-                  )}
+                  ) : isLoading ? (
+                    <div class="tracker-chart-area tracker-chart-empty">Loading…</div>
+                  ) : null}
                 </div>
 
-                {candles.length > 0 ? (
-                  <div class="tracker-chart-area">
-                    <TrackerChart
-                      decimals={item.decimals}
-                      candles={candles}
-                      markers={markers}
-                    />
+                {candles.length === 0 && !isLoading && error && (
+                  <div class="tracker-card-error">
+                    <span class="tracker-error-text">{error}</span>
+                    <button
+                      type="button"
+                      class="retry-btn"
+                      onClick={() => retrySymbol(item)}
+                    >
+                      Retry
+                    </button>
                   </div>
-                ) : isLoading ? (
-                  <div class="tracker-chart-area tracker-chart-empty">Loading…</div>
-                ) : null}
-              </button>
-
-              {candles.length === 0 && !isLoading && error && (
-                <div class="tracker-card-error">
-                  <span class="tracker-error-text">{error}</span>
-                  <button
-                    type="button"
-                    class="retry-btn"
-                    onClick={() => retrySymbol(item)}
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
-            </div>
-          );
-        })}
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

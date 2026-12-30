@@ -62,7 +62,7 @@ export function TrackerChart({ decimals, candles, markers }: TrackerChartProps) 
       },
       rightPriceScale: {
         borderColor: '#21262d',
-        scaleMargins: { top: 0.18, bottom: 0.18 },
+        scaleMargins: { top: 0.2, bottom: 0.2 },
       },
       timeScale: {
         borderColor: '#21262d',
