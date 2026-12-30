@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'preact/hooks';
 import { AnalysisView } from './components/AnalysisView';
 import { EquityTrackerView } from './components/EquityTrackerView';
 import { HomeView } from './components/HomeView';
-import { ALL_SYMBOL_BY_ID, ALL_SYMBOL_IDS } from './data/symbols';
+import { SYMBOL_BY_ID, SYMBOLS } from './data/symbols';
 import { loadAllCachedEod, saveCachedEod } from './storage';
 import type { CachedEod, TrackerRegion } from './types';
 
@@ -24,7 +24,7 @@ function parseHistoryRoute(state: unknown): Route {
     return { view: 'tracker', region: s.region };
   }
 
-  if (s.view === 'analysis' && typeof s.symbol === 'string' && ALL_SYMBOL_BY_ID.has(s.symbol)) {
+  if (s.view === 'analysis' && typeof s.symbol === 'string' && SYMBOL_BY_ID.has(s.symbol)) {
     const fromTracker =
       s.fromTracker === 'world' || s.fromTracker === 'europe' ? s.fromTracker : undefined;
     return fromTracker
@@ -37,7 +37,7 @@ function parseHistoryRoute(state: unknown): Route {
 
 export function App() {
   const [eodBySymbol, setEodBySymbol] = useState<Record<string, CachedEod>>(() =>
-    loadAllCachedEod(ALL_SYMBOL_IDS),
+    loadAllCachedEod(SYMBOLS.map((s) => s.symbol)),
   );
   const [route, setRoute] = useState<Route>({ view: 'home' });
 
@@ -61,7 +61,7 @@ export function App() {
   }
 
   function openUnderlying(symbol: string) {
-    if (!ALL_SYMBOL_BY_ID.has(symbol)) return;
+    if (!SYMBOL_BY_ID.has(symbol)) return;
     navigateTo({ view: 'analysis', symbol });
   }
 
@@ -70,7 +70,7 @@ export function App() {
   }
 
   function openTrackerSymbol(symbol: string, region: TrackerRegion) {
-    if (!ALL_SYMBOL_BY_ID.has(symbol)) return;
+    if (!SYMBOL_BY_ID.has(symbol)) return;
     navigateTo({ view: 'analysis', symbol, fromTracker: region });
   }
 
@@ -86,7 +86,7 @@ export function App() {
   }
 
   const selectedSymbolDef =
-    route.view === 'analysis' ? ALL_SYMBOL_BY_ID.get(route.symbol) ?? null : null;
+    route.view === 'analysis' ? SYMBOL_BY_ID.get(route.symbol) ?? null : null;
 
   return (
     <div class="app-shell">

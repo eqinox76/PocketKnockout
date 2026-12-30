@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getSpotStats,
+  hasIssuers,
   sortUnderlyingsByPosition,
   SYMBOL_BY_ID,
   SYMBOLS,
@@ -147,15 +148,20 @@ test('loadPositionValuesBySymbol sums live bid or buyPrice fallback per symbol a
     assert.deepEqual(values, { DAX: 300, NVDA: 500 });
 
     const sorted = sortUnderlyingsByPosition(SYMBOLS, values);
-    assert.deepEqual(
-      sorted.map((s) => s.symbol),
-      ['NVDA', 'DAX', 'SXXP', 'SPCX', 'SAP', 'SPX', 'NDX', 'MSTR', 'UKX', 'EURUSD', 'ANT'],
-    );
+    assert.equal(sorted.length, SYMBOLS.length);
+    assert.equal(sorted[0].symbol, 'NVDA');
+    assert.equal(sorted[1].symbol, 'DAX');
+    for (let i = 2; i < sorted.length - 1; i += 1) {
+      assert.ok(
+        sorted[i].name.localeCompare(sorted[i + 1].name) >= 0,
+        `expected ${sorted[i].name} >= ${sorted[i + 1].name}`,
+      );
+    }
   });
 });
 
 test('symbol catalog provides valid Yahoo and issuer mappings plus spot stats', () => {
-  assert.equal(SYMBOLS.length, 11);
+  assert.equal(SYMBOLS.length, 29);
   const dax = SYMBOL_BY_ID.get('DAX')!;
   assert.equal(dax.yahooSymbol, '^GDAXI');
 
@@ -187,10 +193,26 @@ test('symbol catalog provides valid Yahoo and issuer mappings plus spot stats', 
   assert.equal(mstr.issuers.hsbc, 'US5949724083');
   assert.equal(mstr.issuers.sg, 4016);
 
+  const koSymbols = [
+    'DAX',
+    'SPX',
+    'NDX',
+    'SXXP',
+    'UKX',
+    'NVDA',
+    'ANT',
+    'SPCX',
+    'SAP',
+    'MSTR',
+    'EURUSD',
+  ];
+  for (const id of koSymbols) {
+    assert.equal(hasIssuers(SYMBOL_BY_ID.get(id)!), true, `${id} should have issuers`);
+  }
+
   for (const sym of SYMBOLS) {
+    assert.ok(sym.yahooSymbol.length > 0);
     const { hsbc, sg, ubs, vontobel } = sym.issuers;
-    const configuredCount = [hsbc, sg, ubs, vontobel].filter((id) => id !== undefined).length;
-    assert.ok(configuredCount >= 1);
     if (hsbc !== undefined) assert.ok(hsbc.length > 0);
     if (sg !== undefined) assert.ok(sg > 0);
     if (ubs !== undefined) assert.ok(ubs > 0);

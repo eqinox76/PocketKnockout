@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ALL_SYMBOL_BY_ID,
-  ALL_SYMBOL_IDS,
   hasIssuers,
   SYMBOL_BY_ID,
   SYMBOLS,
@@ -36,25 +34,17 @@ test('TOP_EQUITIES_BY_REGION contains 10 unique equities per region with valid t
   }
 });
 
-test('overlapping top equities reuse issuer-mapped SYMBOLS entries and ALL_SYMBOL_BY_ID resolves all', () => {
-  const nvda = TOP_EQUITIES_BY_REGION.world.find((s) => s.symbol === 'NVDA');
-  const sap = TOP_EQUITIES_BY_REGION.europe.find((s) => s.symbol === 'SAP');
-  const aapl = TOP_EQUITIES_BY_REGION.world.find((s) => s.symbol === 'AAPL');
-
-  assert.strictEqual(nvda, SYMBOL_BY_ID.get('NVDA'));
-  assert.strictEqual(sap, SYMBOL_BY_ID.get('SAP'));
-  assert.equal(hasIssuers(nvda!), true);
-  assert.equal(hasIssuers(sap!), true);
-  assert.equal(hasIssuers(aapl!), false);
-
-  for (const s of SYMBOLS) {
-    assert.strictEqual(ALL_SYMBOL_BY_ID.get(s.symbol), s);
-  }
+test('all top equities are included in SYMBOLS and share SYMBOL_BY_ID references', () => {
+  const symbolSet = new Set(SYMBOLS);
   for (const region of ['world', 'europe'] as const) {
     for (const s of TOP_EQUITIES_BY_REGION[region]) {
-      assert.strictEqual(ALL_SYMBOL_BY_ID.get(s.symbol), s);
+      assert.equal(symbolSet.has(s), true, `${s.symbol} missing from SYMBOLS`);
+      assert.strictEqual(SYMBOL_BY_ID.get(s.symbol), s);
     }
   }
-  assert.equal(ALL_SYMBOL_IDS.length, ALL_SYMBOL_BY_ID.size);
-  assert.equal(ALL_SYMBOL_BY_ID.size, SYMBOLS.length + 18);
+  assert.equal(SYMBOLS.length, 29);
+
+  assert.equal(hasIssuers(SYMBOL_BY_ID.get('NVDA')!), true);
+  assert.equal(hasIssuers(SYMBOL_BY_ID.get('SAP')!), true);
+  assert.equal(hasIssuers(SYMBOL_BY_ID.get('AAPL')!), false);
 });
