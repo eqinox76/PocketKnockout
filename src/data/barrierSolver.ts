@@ -19,8 +19,10 @@ import type {
 
 export const TRADING_DAYS_PER_YEAR = 252;
 export const STRETCH_Z_THRESHOLD = 1.25;
-export const FX_TREND_SMA200_PCT = 1;
-export const FX_PULLBACK_Z_THRESHOLD = 0.5;
+export const FX_PULLBACK_BASE_Z = 0.6;
+export const FX_PULLBACK_TREND_SLOPE = 0.2;
+export const FX_PULLBACK_MIN_Z = 0.05;
+export const FX_PULLBACK_MAX_Z = 1.0;
 export const VOL_ACCEL_EXPANDING = 1.05;
 export const VOL_HIGH_PERCENTILE = 80;
 export const CALM_TARGET_P = 0.05;
@@ -492,8 +494,23 @@ function classifyFxBiases(
     return { longBias: 'trim', shortBias: 'trim' };
   }
 
-  if (sma200Pct !== null && sma200Pct >= FX_TREND_SMA200_PCT) {
-    if (z20 <= -FX_PULLBACK_Z_THRESHOLD) {
+  if (sma200Pct === null || sma200Pct === 0) {
+    if (z20 <= -FX_PULLBACK_MAX_Z) {
+      return { longBias: 'fav', shortBias: 'trim' };
+    }
+    if (z20 >= FX_PULLBACK_MAX_Z) {
+      return { longBias: 'trim', shortBias: 'fav' };
+    }
+    return { longBias: 'neut', shortBias: 'neut' };
+  }
+
+  const pullbackZ = Math.max(
+    FX_PULLBACK_MIN_Z,
+    FX_PULLBACK_BASE_Z - FX_PULLBACK_TREND_SLOPE * Math.abs(sma200Pct),
+  );
+
+  if (sma200Pct > 0) {
+    if (z20 <= -pullbackZ && z20 > -FX_PULLBACK_MAX_Z) {
       return { longBias: 'fav', shortBias: 'trim' };
     }
     if (stretchState === 'high') {
@@ -502,21 +519,11 @@ function classifyFxBiases(
     return { longBias: 'neut', shortBias: 'neut' };
   }
 
-  if (sma200Pct !== null && sma200Pct <= -FX_TREND_SMA200_PCT) {
-    if (z20 >= FX_PULLBACK_Z_THRESHOLD) {
-      return { longBias: 'trim', shortBias: 'fav' };
-    }
-    if (stretchState === 'low') {
-      return { longBias: 'neut', shortBias: 'trim' };
-    }
-    return { longBias: 'neut', shortBias: 'neut' };
-  }
-
-  if (stretchState === 'low') {
-    return { longBias: 'fav', shortBias: 'trim' };
-  }
-  if (stretchState === 'high') {
+  if (z20 >= pullbackZ && z20 < FX_PULLBACK_MAX_Z) {
     return { longBias: 'trim', shortBias: 'fav' };
+  }
+  if (stretchState === 'low') {
+    return { longBias: 'neut', shortBias: 'trim' };
   }
   return { longBias: 'neut', shortBias: 'neut' };
 }
